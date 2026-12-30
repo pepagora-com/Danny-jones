@@ -11,8 +11,11 @@ import { courierUrl, day, money, plural, time } from '@/lib/format';
 
 const NEXT = { paid: 'Approve the design', approved: 'Put in the queue', queued: 'Start production', making: 'Start the quality check', quality: 'Passed, pack it', packing: 'Packed, ready to send' };
 
+const waiting = (o) => o.refundRequests?.filter((r) => r.status === 'waiting').length || 0;
+const refundText = (now, before) => (waiting(now) > waiting(before) ? 'Saved. A second person has to agree to this refund.' : now.payment.refunds.at(-1)?.status === 'checking' ? 'Razorpay has not answered yet. We keep asking.' : 'Refunded.');
+
 export default function Order({ number }) {
-  const { lists, can, run } = useAdmin();
+  const { lists, can, run, me, say } = useAdmin();
   const { data, setData, error } = useLoad(`/orders/${number}`);
   const [dialog, setDialog] = useState('');
   const [f, setF] = useState({});
@@ -110,7 +113,7 @@ export default function Order({ number }) {
               <h2>History</h2>
               <ul className="log">{[...o.history].reverse().map((h, n) => <li key={n}>{names[h.status]}{h.note ? `: ${h.note}` : ''}<small>{time(h.at)}, {h.by}</small></li>)}</ul>
             </section>
-            {messages.length ? <section className="panel"><h2>Messages to the customer</h2><ul className="log">{messages.map((m) => <li key={m._id}><details><summary>{m.subject} <Chip s={m.status}>{{ sent: 'Sent', logged: 'Not sent, no email set up', failed: 'Failed' }[m.status]}</Chip></summary><p style={{ whiteSpace: 'pre-wrap' }}>{m.body}</p>{m.error ? <p className="err">{m.error}</p> : null}</details><small>{time(m.createdAt)}, {m.by}</small></li>)}</ul></section> : null}
+            {messages.length ? <section className="panel"><h2>Messages to the customer</h2><ul className="log">{messages.map((m) => <li key={m._id}><details><summary>{m.subject} <Chip s={m.status}>{{ sent: 'Sent', logged: 'Not sent, no email set up', failed: 'Failed' }[m.status]}</Chip></summary>{m.body ? <p style={{ whiteSpace: 'pre-wrap' }}>{m.body}</p> : null}{m.error ? <p className="err">{m.error}</p> : null}</details><small>{time(m.createdAt)}, {m.by}</small></li>)}</ul></section> : null}
           </div>
 
           <aside className="stack">
@@ -142,9 +145,15 @@ export default function Order({ number }) {
                   {o.payment.refunded ? <div><dt>Paid back</dt><dd>−{money(o.payment.refunded)}</dd></div> : null}
                   <div><dt>How</dt><dd>{METHOD[o.payment.method]}</dd></div>
                   {o.payment.reference ? <div><dt>Reference</dt><dd>{o.payment.reference}</dd></div> : null}
-                  {o.payment.refunds?.map((r) => <div key={r._id}><dt>Refund, {day(r.at)}</dt><dd>{money(r.amount)}{r.reference ? `, ${r.reference}` : ''}</dd></div>)}
+                  {o.payment.refunds?.map((r) => <div key={r._id}><dt>Refund, {day(r.at)}</dt><dd>{money(r.amount)}{r.status === 'checking' ? ', waiting for Razorpay' : r.status === 'failed' ? ', refused' : r.reference ? `, ${r.reference}` : ''}{r.status === 'checking' && can('refund') ? <> <button type="button" className="link" disabled={busy} onClick={() => go(`/refund/${r._id}/check`, null, 'Asked again.', 'POST')}>Ask again</button></> : null}</dd></div>)}
                 </dl>
-              ) : <p className="small-text">{METHOD[o.payment.method]}</p>}
+              ) : <p className="small-text">{METHOD[o.payment.method]}{o.collect ? `, the courier collects ${money(o.collect)}` : ''}</p>}
+              {o.refundRequests?.filter((r) => r.status === 'waiting').map((r) => (
+                <div key={r._id} className="note stack">
+                  <p>{r.by} asks for a refund of <b>{money(r.amount)}</b>: {r.reason}. A second person has to agree.</p>
+                  {can('refund') ? <div className="acts">{r.byId === me.id ? null : <button type="button" className="btn" disabled={busy} onClick={() => go(`/refund-requests/${r._id}`, { ok: true }, 'Refunded.')}>Agree and refund</button>}<button type="button" className="btn line" disabled={busy} onClick={() => go(`/refund-requests/${r._id}`, { ok: false }, 'The request is closed.')}>{r.byId === me.id ? 'Take it back' : 'Decline'}</button></div> : null}
+                </div>
+              ))}
               {can('refund') ? (
                 <div className="acts">
                   {!paid && o.payment.status !== 'refunded' && !closed && (o.status !== 'received' || cod) ? <button type="button" className="btn line" onClick={() => openDialog('payment')}>Record the payment</button> : null}
@@ -197,7 +206,7 @@ export default function Order({ number }) {
         {x('amount', 'Amount in rupees', { type: 'number', min: 1 })}
         {x('reason', 'Reason')}
         {o.payment.method === 'razorpay' ? null : x('reference', 'Reference of your transfer')}
-        <button type="button" className="btn red" disabled={busy || !f.reason} onClick={async () => done(await go('/refund', { amount: Number(f.amount), reason: f.reason, reference: f.reference || '' }, 'Refunded.'))}>Refund {money(f.amount)}</button>
+        <button type="button" className="btn red" disabled={busy || !f.reason} onClick={async () => { const r = await go('/refund', { amount: Number(f.amount), reason: f.reason, reference: f.reference || '' }); if (r) { done(r); say(refundText(r.order, o)); } }}>Refund {money(f.amount)}</button>
       </Dialog>
       <Dialog title="Parcel" open={dialog === 'parcel'} onClose={() => setDialog('')}>
         {x('courier', 'Courier', { as: 'select', onChange: (e) => setF({ ...f, courier: e.target.value, url: courierUrl(lists.couriers, e.target.value, f.url) }), children: [<option key="" value="">Choose</option>, ...lists.couriers.map((c) => <option key={c.id}>{c.name}</option>)] })}

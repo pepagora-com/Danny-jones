@@ -54,7 +54,7 @@ function Label({ o, seller }) {
       <h2>From</h2>
       <p>{seller.name}, {seller.address}. {seller.phone}</p>
       <p>Order {o.number}. {o.shipment?.boxes || 1} {o.shipment?.boxes > 1 ? 'boxes' : 'box'}{o.shipment?.weight ? `, ${o.shipment.weight} kg` : ''}</p>
-      {o.payment.method === 'cod' && o.payment.status === 'pending' && o.totals ? <h1>Cash on delivery: ₹{amount(o.totals.total)}</h1> : <p><b>Prepaid</b></p>}
+      {o.collect ? <h1>Cash on delivery: ₹{amount(o.collect)}</h1> : <p><b>{['paid', 'partly-refunded'].includes(o.payment.status) ? 'Prepaid' : 'Not paid yet. Do not send.'}</b></p>}
     </article>
   );
 }

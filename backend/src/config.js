@@ -1,7 +1,8 @@
 import path from 'node:path';
 
 const env = process.env;
-const production = env.NODE_ENV === 'production';
+// Everything that is not clearly marked as a trial is treated as the live shop
+const production = !['development', 'test'].includes(env.NODE_ENV);
 
 export const config = {
   production,
@@ -14,6 +15,17 @@ export const config = {
   revalidateSecret: env.REVALIDATE_SECRET || (production ? '' : 'dev'),
   uploadDir: path.resolve(env.UPLOAD_DIR || './uploads'),
   allowTestPayments: env.ALLOW_TEST_PAYMENTS === 'true',
+  /** Staff need a code from an authenticator app. Can be switched off for development only */
+  twoStep: production || env.STAFF_TWO_STEP !== 'false',
+  checkLeaked: production && env.CHECK_LEAKED_PASSWORDS !== 'false',
+  /** Minutes an unpaid online order keeps its stock and coupon */
+  holdMinutes: Number(env.HOLD_MINUTES || 30),
+  limits: {
+    signIn: Number(env.MAX_SIGN_INS || 8),
+    /** Unpaid orders at the same time, for one customer and for one internet address */
+    openOrders: Number(env.MAX_OPEN_ORDERS || 3),
+    openVisitor: Number(env.MAX_OPEN_ORDERS_VISITOR || 8),
+  },
   razorpay: {
     keyId: env.RAZORPAY_KEY_ID || '',
     keySecret: env.RAZORPAY_KEY_SECRET || '',
@@ -29,6 +41,7 @@ export const config = {
 };
 
 if (production) {
+  if (config.allowTestPayments) throw new Error('Test payments are on. Set ALLOW_TEST_PAYMENTS=false. For a trial use the test keys of Razorpay, or NODE_ENV=development on your own computer.');
   const weak = ['jwtSecret', 'revalidateSecret'].filter((k) => config[k].length < 32);
-  if (weak.length) throw new Error(`Set a random value of 32 characters or more for: ${weak.join(', ')}`);
+  if (weak.length) throw new Error(`Set a random value of 32 characters or more for: ${weak.join(', ')}. On your own computer set NODE_ENV=development instead.`);
 }

@@ -54,7 +54,8 @@ export default function Header({ links, promo }) {
           <button type="button" className="ico" aria-expanded={search} onClick={() => setSearch(!search)}>
             <Icon name="search" /><span className="vh">Search</span>
           </button>
-          <Link href="/account" className="ico"><Icon name="user" /><span className="vh">Your account</span></Link>
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+          <a href="/account" className="ico"><Icon name="user" /><span className="vh">Your account</span></a>
           <Link href="/bag" className="ico bag-ico">
             <Icon name="bag" />
             {ready && count ? <b className="count">{count}</b> : null}

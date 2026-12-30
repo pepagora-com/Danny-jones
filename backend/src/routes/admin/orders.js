@@ -1,17 +1,18 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { Order, Outbox, Product } from '../../models/index.js';
+import { Order, Outbox, Product, Staff } from '../../models/index.js';
 import { need } from '../../middleware/auth.js';
 import { bad, conflict, denied, missing, parse } from '../../lib/errors.js';
-import { FLOW, RETURN, SHIPMENT, STATUS_NAME } from '../../lib/constants.js';
+import { FLOW, RETURN, ROLES, SHIPMENT, STATUS_NAME } from '../../lib/constants.js';
 import { csvCell, escapeRegex, page, text } from '../../lib/util.js';
-import { checkMove, makeInvoice, markPaid, refund, setStatus } from '../../services/orders.js';
+import { checkMove, checkRefund, makeInvoice, markPaid, refund, sendRefund, setStatus } from '../../services/orders.js';
 import { workshopSheet } from '../../services/designs.js';
-import { fill, notify, sendMail } from '../../services/mail.js';
+import { fill, notify, sendMail, withoutKeys } from '../../services/mail.js';
 import { record } from '../../services/site.js';
 import { shop } from '../../services/settings.js';
 
 const r = Router();
+r.use(need('orders'));
 const OPEN = FLOW.map((s) => s[0]).filter((s) => s !== 'delivered');
 
 /** Take out what this member of staff may not see. */
@@ -19,7 +20,10 @@ function redact(o, can) {
   const x = typeof o.toObject === 'function' ? o.toObject() : { ...o };
   delete x.accessKey;
   delete x.idempotencyKey;
+  // What the courier has to collect goes on the parcel label
+  if ((can('ship') || can('money')) && x.payment?.method === 'cod' && x.payment.status === 'pending') x.collect = x.totals?.total;
   if (!can('money')) {
+    delete x.refundRequests;
     delete x.totals;
     delete x.coupon;
     x.payment = { status: x.payment?.status, method: x.payment?.method };
@@ -31,6 +35,12 @@ function redact(o, can) {
     delete x.billTo;
   }
   return x;
+}
+
+/** An email in the log. The text is for those who write to customers; amounts only with that right. */
+export function messageFor({ body, ...m }, can) {
+  const hide = (s) => (can('money') || !s ? s : s.replace(/₹\s?[\d,.]*\d/g, '₹ …'));
+  return { ...m, subject: hide(m.subject), ...(can('msg') ? { body: hide(body) } : {}) };
 }
 
 /** Days an order has waited longer than planned at its stage, or past its date. */
@@ -50,6 +60,7 @@ function filter(q, can) {
   else if (s) f.status = s;
   if (text(q.payment)) f['payment.status'] = text(q.payment);
   if (text(q.team)) f.team = text(q.team);
+  if (text(q.refunds)) f.refundRequests = { $elemMatch: { status: 'waiting' } };
   if (text(q.returns)) f['returns.0'] = { $exists: true };
   const from = new Date(text(q.from));
   const to = new Date(text(q.to));
@@ -109,7 +120,7 @@ async function answer(req, res, o) {
     Outbox.find({ order: o._id }).sort('-createdAt').limit(30).select(req.can('contact') ? '' : '-to').lean(),
     req.can('contact') ? Order.countDocuments({ 'customer.email': o.customer.email, _id: { $ne: o._id } }) : 0,
   ]);
-  res.json({ order: { ...redact(o, req.can), late: late(o, settings.stageDays) }, messages, otherOrders: others, seller: settings.seller });
+  res.json({ order: { ...redact(o, req.can), late: late(o, settings.stageDays) }, messages: messages.map((m) => messageFor(m, req.can)), otherOrders: others, seller: settings.seller });
 }
 
 r.get('/:number', async (req, res) => answer(req, res, await load(req)));
@@ -171,8 +182,52 @@ r.post('/:number/payment', need('refund'), async (req, res) => {
 r.post('/:number/refund', need('refund'), async (req, res) => {
   const d = parse(z.object({ amount: z.number().positive('Enter an amount'), reason: z.string().trim().min(2, 'Write a reason').max(300), reference: z.string().trim().max(100).default('') }), req.body);
   const o = await load(req);
+  checkRefund(o, d.amount);
+  const { settings } = await shop();
+  const limit = settings.payments?.refundLimit ?? REFUND_LIMIT;
+  if (o.payment.refunded + d.amount > limit) {
+    if (await secondPerson(req)) {
+      const ask = { ...d, by: req.staff.name, byId: req.staff._id };
+      const done = await Order.updateOne({ _id: o._id, refundRequests: { $not: { $elemMatch: { status: 'waiting' } } } }, { $push: { refundRequests: ask } });
+      if (!done.modifiedCount) throw conflict('A refund of this order already waits for a second person.');
+      record(req, 'Asked for a refund', o.number, d);
+      return answer(req, res, await load(req));
+    }
+    record(req, 'Refund without a second person', o.number, { amount: d.amount });
+  }
   await refund(o, { ...d, by: req.staff.name });
   record(req, 'Refunded', o.number, d);
+  await answer(req, res, await load(req));
+});
+/** Above this sum for one order a second person has to agree. Changed under Settings, Payments. */
+export const REFUND_LIMIT = 20000;
+const secondPerson = (req) => Staff.exists({ _id: { $ne: req.staff._id }, active: true, role: { $in: Object.keys(ROLES).filter((k) => ROLES[k].can.includes('refund')) } });
+
+r.post('/:number/refund-requests/:id', need('refund'), async (req, res) => {
+  const { ok } = parse(z.object({ ok: z.boolean() }), req.body);
+  const o = await load(req);
+  const x = o.refundRequests.id(text(req.params.id));
+  if (!x) throw missing('This request');
+  const other = ok ? { byId: { $ne: req.staff._id } } : {}; // one may take back an own request, not agree to it
+  const move = (from, to, by) => Order.updateOne({ _id: o._id, refundRequests: { $elemMatch: { _id: x._id, status: from, ...other } } }, { $set: { 'refundRequests.$.status': to, 'refundRequests.$.decidedBy': by } });
+  if (ok && x.byId?.equals(req.staff._id)) throw denied('Another person has to agree to this refund.');
+  if (!(await move('waiting', ok ? 'approved' : 'declined', req.staff.name)).modifiedCount) throw conflict('This request is closed.');
+  if (ok)
+    try {
+      await refund(o, { amount: x.amount, reason: x.reason, reference: x.reference, by: `${x.by}, agreed by ${req.staff.name}` });
+    } catch (e) {
+      await move('approved', 'waiting', null);
+      throw e;
+    }
+  record(req, ok ? 'Agreed to a refund' : 'Declined a refund', o.number, { amount: x.amount, askedBy: x.by });
+  await answer(req, res, await load(req));
+});
+/** The answer of Razorpay got lost: look again now. It also happens by itself. */
+r.post('/:number/refund/:id/check', need('refund'), async (req, res) => {
+  const o = await load(req);
+  const x = o.payment.refunds.id(text(req.params.id));
+  if (!x) throw missing('This refund');
+  await sendRefund(o._id, x._id, { again: true });
   await answer(req, res, await load(req));
 });
 
@@ -248,7 +303,7 @@ r.post('/:number/message', need('msg'), async (req, res) => {
   const d = parse(z.object({ subject: z.string().trim().min(2, 'Enter a subject').max(200), body: z.string().trim().min(2, 'Write a message').max(5000) }), req.body);
   const o = await load(req);
   const result = await sendMail({ to: o.customer.email, subject: fill(d.subject, o), body: fill(d.body, o) });
-  await Outbox.create({ order: o._id, number: o.number, event: 'hand', to: o.customer.email, subject: fill(d.subject, o), body: fill(d.body, o).replace(/\?key=[a-f0-9]+/g, ''), by: req.staff.name, ...result });
+  await Outbox.create({ order: o._id, number: o.number, event: 'hand', to: o.customer.email, subject: fill(d.subject, o), body: withoutKeys(fill(d.body, o)), by: req.staff.name, ...result });
   await answer(req, res, o);
 });
 r.post('/:number/returns/:id', need('return'), async (req, res) => {
@@ -257,7 +312,7 @@ r.post('/:number/returns/:id', need('return'), async (req, res) => {
   const x = o.returns.id(text(req.params.id));
   if (!x) throw missing('This request');
   if (['refunded', 'replaced', 'declined'].includes(x.status)) throw conflict('This request is closed.');
-  if (d.to === 'refunded' && !o.payment.refunds.length) throw bad('Pay the money back first, with the refund button.');
+  if (d.to === 'refunded' && !o.payment.refunds.some((p) => p.status === 'done')) throw bad('Pay the money back first, with the refund button.');
   x.status = d.to;
   x.history.push({ status: d.to, by: req.staff.name, note: d.note });
   await o.save();

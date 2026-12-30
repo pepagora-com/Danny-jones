@@ -1,9 +1,14 @@
 import crypto from 'node:crypto';
+import { config } from '../config.js';
 
 export const money = (n) => '₹' + Math.round(n || 0).toLocaleString('en-IN');
 export const addDays = (date, days) => new Date(new Date(date).getTime() + days * 864e5);
 export const token = (bytes = 16) => crypto.randomBytes(bytes).toString('hex');
 export const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
+/** Like sha256, but useless to somebody who only has the database. */
+export const keyed = (s) => crypto.createHmac('sha256', config.jwtSecret).update(String(s)).digest('hex');
+/** First name for a greeting: letters only, so it can never carry a link. */
+export const greeting = (name) => String(name || '').trim().split(/\s+/)[0].replace(/[^\p{L}\p{M}'’-]/gu, '').slice(0, 40) || 'customer';
 export const escapeRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export const slugify = (s) =>
   String(s || '')

@@ -64,14 +64,13 @@ export default function CheckoutView({ options, slugs }) {
     setBusy('done');
     bag.clear();
     couponStore.set('');
-    try { sessionStorage.setItem(`dj.order.${placed.number}`, placed.key); } catch { /* private mode */ }
     let paid = payment === 'cod';
     try {
-      if (payment === 'razorpay') paid = !!(await payOnline(placed.number, placed.key));
-      if (payment === 'test') paid = !!(await api(`/orders/${placed.number}/test-payment?key=${placed.key}`, { method: 'POST' }));
+      if (payment === 'razorpay') paid = !!(await payOnline(placed.number));
+      if (payment === 'test') paid = !!(await api(`/orders/${placed.number}/test-payment`, { method: 'POST' }));
     } catch { /* the order page offers the payment again */ }
     if (paid) track('purchase', { transaction_id: placed.number, currency: 'INR', value: placed.total });
-    router.push(`/order/${placed.number}?key=${placed.key}${paid ? '&new=1' : ''}`);
+    router.push(`/order/${placed.number}${paid ? '?new=1' : ''}`);
   };
   const w = (key, label, more) => <Field label={label} name={key} value={who[key]} onChange={(e) => setWho({ ...who, [key]: e.target.value })} error={errors[`customer.${key}`]} required {...more} />;
   const button = payment === 'razorpay' ? 'Pay' : 'Place the order,';

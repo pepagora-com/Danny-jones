@@ -13,7 +13,8 @@ const day = { $dateToString: { date: '$createdAt', format: '%Y-%m-%d', timezone:
 r.get('/home', async (req, res) => {
   const { settings } = await shop();
   const from = new Date(Date.now() - 30 * 864e5);
-  const [counts, open, money, days, waitingReviews, low, returns] = await Promise.all([
+  const see = req.can('orders');
+  const [counts, open, money, days, waitingReviews, low, returns, refunds] = await Promise.all([
     Order.aggregate([{ $group: { _id: '$status', n: { $sum: 1 } } }]),
     Order.find({ status: { $nin: ['delivered', 'cancelled', 'refunded'] } }).select('-items.design -items.breakdown').sort('eta.to').limit(1000).lean(),
     Order.aggregate([{ $match: { ...PAID, createdAt: { $gte: from } } }, { $group: { _id: null, total: { $sum: '$totals.total' }, refunded: { $sum: '$payment.refunded' }, orders: { $sum: 1 } } }]),
@@ -21,12 +22,17 @@ r.get('/home', async (req, res) => {
     Review.countDocuments({ status: 'waiting' }),
     Stock.countDocuments({ low: { $gt: 0 }, $expr: { $lte: ['$qty', '$low'] } }),
     Order.countDocuments({ returns: { $elemMatch: { status: { $nin: ['refunded', 'replaced', 'declined'] } } } }),
+    Order.countDocuments({ refundRequests: { $elemMatch: { status: 'waiting' } } }),
   ]);
   const lateOnes = open.map((o) => ({ ...o, late: late(o, settings.stageDays) })).filter((o) => o.late && !(o.status === 'received' && o.payment.status === 'pending' && o.payment.method !== 'cod'));
   res.json({
+    waitingReviews, low,
+    ...(see ? {
     counts: Object.fromEntries(counts.map((c) => [c._id, c.n])),
     late: lateOnes.sort((a, b) => b.late - a.late).slice(0, 8).map((o) => ({ ...redact(o, req.can), late: o.late })),
-    lateCount: lateOnes.length, waitingReviews, low, returns,
+    lateCount: lateOnes.length, returns,
+    } : {}),
+    ...(req.can('refund') ? { refunds } : {}),
     ...(req.can('money') ? { money: money[0] || { total: 0, refunded: 0, orders: 0 }, days: days.map((d) => ({ date: d._id, total: d.total, orders: d.orders })) } : {}),
   });
 });

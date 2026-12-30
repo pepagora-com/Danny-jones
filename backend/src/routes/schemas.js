@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { STATES } from '../lib/constants.js';
 
+/** Names go into emails and onto labels, so they cannot hold a web address. */
+export const personName = (min = 1, message = 'Enter your name') =>
+  z.string(message).trim().min(min, message).max(100).refine((v) => !/[<>@]|\/\/|www\./i.test(v), 'Enter a name only');
+
 /** A missing field gets the same message as an empty one. */
 const filled = (schema) => z.preprocess((v) => v ?? '', schema);
 
@@ -10,7 +14,7 @@ export const phone = z
   .pipe(z.string().regex(/^[6-9]\d{9}$/, 'Enter a 10 digit mobile number'));
 
 export const addressSchema = z.object({
-  name: z.string().trim().max(100).optional().default(''),
+  name: personName(0).optional().default(''),
   phone: phone.optional().or(z.literal('')),
   line1: filled(z.string().trim().min(3, 'Enter the address').max(200)),
   line2: z.string().trim().max(200).optional().default(''),
@@ -40,7 +44,7 @@ export const orderSchema = quoteSchema.extend({
   items: z.array(item).min(1, 'Your bag is empty').max(30),
   idempotencyKey: z.string().min(16).max(64),
   expectedTotal: z.number().optional(),
-  customer: z.object({ name: z.string().trim().min(2, 'Enter your name').max(100), email: z.email('Enter a valid email address').transform((v) => v.toLowerCase()), phone }),
+  customer: z.object({ name: personName(2), email: z.email('Enter a valid email address').transform((v) => v.toLowerCase()), phone }),
   shipTo: addressSchema,
   billTo: addressSchema
     .extend({ gstin: z.string().trim().toUpperCase().regex(/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/, 'Enter a valid GSTIN').optional().or(z.literal('')) })

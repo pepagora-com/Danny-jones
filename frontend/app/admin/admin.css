@@ -127,3 +127,4 @@ a.tile-n:hover { border-color: var(--ink); }
   .paper.label { max-width: 100mm; padding: 6mm; }
   .page-break { break-before: page; }
 }
+.adm .codes { padding: 16px; border-radius: 8px; background: var(--muted); font: 600 1rem/1.8 ui-monospace, monospace; }

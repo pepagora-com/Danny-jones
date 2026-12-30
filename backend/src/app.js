@@ -40,12 +40,15 @@ export function createApp() {
   app.use('/api/catalog/newsletter', limit(10));
   app.use('/api/catalog', catalog);
 
-  for (const path of ['login', 'register', 'forgot', 'reset', 'password']) app.use(`/api/account/${path}`, limit(20));
+  app.post('/api/account/designs', limit(20));
+  for (const path of ['login', 'register', 'confirm', 'forgot', 'reset', 'password', 'export', 'delete']) app.use(`/api/account/${path}`, limit(20));
   app.use('/api/account', customer, account);
   app.use('/api/orders/track', limit(20));
+  app.use('/api/orders/quote', limit(600));
+  app.post(['/api/orders/:number/open', '/api/orders/:number/code', '/api/orders/:number/confirm'], limit(30));
   app.post('/api/orders', limit(30));
   app.use('/api/orders', customer, orders);
-  app.use('/api/uploads', limit(60), uploads);
+  app.use('/api/uploads', limit(30), limit(150, 1440, 'You have uploaded many pictures today. Please go on tomorrow.'), uploads);
   app.use('/api/admin/login', limit(20));
   app.use('/api/admin', admin);
 

@@ -1,5 +1,5 @@
 import localFont from 'next/font/local';
-import Script from 'next/script';
+import Analytics from '@/components/Analytics';
 import { getSite, SITE } from '@/lib/api';
 import './globals.css';
 
@@ -26,13 +26,7 @@ export default async function RootLayout({ children }) {
     <html lang="en-IN" className={inter.variable}>
       <body>
         {children}
-        {gtmId ? <Script id="gtm" strategy="lazyOnload">{`(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s);j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i;f.parentNode.insertBefore(j,f)})(window,document,'script','dataLayer','${gtmId}')`}</Script> : null}
-        {gaId && !gtmId ? (
-          <>
-            <Script src={`https://www.googletagmanager.com/gtag/js?id=${gaId}`} strategy="lazyOnload" />
-            <Script id="ga" strategy="lazyOnload">{`window.dataLayer=window.dataLayer||[];window.gtag=function(){dataLayer.push(arguments)};gtag('js',new Date());gtag('config','${gaId}')`}</Script>
-          </>
-        ) : null}
+        {gtmId || gaId ? <Analytics gtmId={gtmId} gaId={gaId} /> : null}
       </body>
     </html>
   );
