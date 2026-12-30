@@ -1,0 +1,33 @@
+# The website. It cannot read the settings of the API, so it knows no payment keys and no database password.
+[Unit]
+Description=Danny & Jones website
+After=network-online.target dj-api.service
+Wants=network-online.target
+
+[Service]
+User=dj-web
+Group=dj-web
+WorkingDirectory=/var/www/danny-jones/app/frontend
+Environment=NODE_ENV=production PORT=3000
+ExecStart=/usr/bin/node node_modules/next/dist/bin/next start -p 3000 -H 127.0.0.1
+Restart=always
+RestartSec=2
+TimeoutStopSec=15
+MemoryMax=1200M
+UMask=0002
+ReadWritePaths=/var/www/danny-jones/app/frontend/.next
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
