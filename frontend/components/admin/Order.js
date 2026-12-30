@@ -7,7 +7,7 @@ import Field from '../Field';
 import Picture from '../Picture';
 import { Chip, Head, METHOD, PAY, useAdmin, useLoad, Wait } from './ui';
 import { api } from '@/lib/client';
-import { day, money, plural, time } from '@/lib/format';
+import { courierUrl, day, money, plural, time } from '@/lib/format';
 
 const NEXT = { paid: 'Approve the design', approved: 'Put in the queue', queued: 'Start production', making: 'Start the quality check', quality: 'Passed, pack it', packing: 'Packed, ready to send' };
 
@@ -200,7 +200,7 @@ export default function Order({ number }) {
         <button type="button" className="btn red" disabled={busy || !f.reason} onClick={async () => done(await go('/refund', { amount: Number(f.amount), reason: f.reason, reference: f.reference || '' }, 'Refunded.'))}>Refund {money(f.amount)}</button>
       </Dialog>
       <Dialog title="Parcel" open={dialog === 'parcel'} onClose={() => setDialog('')}>
-        {x('courier', 'Courier', { as: 'select', onChange: (e) => { const c = lists.couriers.find((k) => k.name === e.target.value); setF({ ...f, courier: e.target.value, url: f.url || c?.url || '' }); }, children: [<option key="" value="">Choose</option>, ...lists.couriers.map((c) => <option key={c.id}>{c.name}</option>)] })}
+        {x('courier', 'Courier', { as: 'select', onChange: (e) => setF({ ...f, courier: e.target.value, url: courierUrl(lists.couriers, e.target.value, f.url) }), children: [<option key="" value="">Choose</option>, ...lists.couriers.map((c) => <option key={c.id}>{c.name}</option>)] })}
         {x('tracking', 'Tracking number')}
         {x('url', 'Tracking address', { type: 'url', hint: 'The customer opens this link' })}
         <div className="two-col">{x('weight', 'Weight in kg', { type: 'number', step: '0.1', min: 0 })}{x('boxes', 'Boxes', { type: 'number', min: 1 })}</div>

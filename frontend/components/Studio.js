@@ -41,6 +41,7 @@ export default function Studio({ data, chart, start }) {
   const mergeKey = useRef(['', 0]);
   const viewer = useRef(null);
   const canvas = useRef(null);
+  const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState('loading');
   const [mode, setMode] = useState('parts');
   const [part, setPart] = useState(() => ['upper_body', 'toe_box', 'vamp'].find((p) => d.parts[p] && E.colourable(model, p)) || E.shown(model)[0]);
@@ -71,39 +72,41 @@ export default function Studio({ data, chart, start }) {
 
   /* ---------- 3D ---------- */
   const draw = (design) => viewer.current?.ready && viewer.current.apply(E.toEngine(design));
-  const boot = async () => {
-    setState('loading');
-    try {
-      const DJ3D = await loadViewer();
-      if (!canvas.current) return;
-      if (!DJ3D.supported()) return setState('none');
-      viewer.current?.dispose();
-      const v = new DJ3D.Viewer(canvas.current, {
-        mirror: true,
-        dpr: 2,
-        view: 'right',
-        onPick: (id, key, at) => id && handlers.current.pick(id, key, at),
-        onStart: () => setView(''),
-        onError: () => setState('error'),
-      });
-      viewer.current = v;
-      await v.load(model, E.toEngine(now.current));
-      await document.fonts?.ready;
-      await v.settled(3000);
-      if (viewer.current !== v) return;
-      setState('ready');
-    } catch {
-      setState('error');
-    }
-  };
+  // A disposed viewer takes the WebGL context of its canvas with it, so each attempt has a canvas of its own (key={attempt})
   useEffect(() => {
+    let stale = false;
+    let v;
+    const boot = async () => {
+      setState('loading');
+      try {
+        const DJ3D = await loadViewer();
+        if (stale || !canvas.current) return;
+        if (!DJ3D.supported()) return setState('none');
+        v = new DJ3D.Viewer(canvas.current, {
+          mirror: true,
+          dpr: 2,
+          view: 'right',
+          onPick: (id, key, at) => id && handlers.current.pick(id, key, at),
+          onStart: () => setView(''),
+          onError: () => !stale && setState('error'),
+        });
+        viewer.current = v;
+        await v.load(model, E.toEngine(now.current));
+        await document.fonts?.ready;
+        await v.settled(3000);
+        if (!stale) setState('ready');
+      } catch {
+        if (!stale) setState('error');
+      }
+    };
     boot();
     return () => {
-      viewer.current?.dispose();
+      stale = true;
+      v?.dispose();
       viewer.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [attempt]);
 
   // A shared or saved design
   useEffect(() => {
@@ -372,11 +375,11 @@ export default function Studio({ data, chart, start }) {
       </header>
 
       <div className="st-stage">
-        <canvas ref={canvas} aria-label="Your design in 3D. Drag to turn, tap a part to change it." role="img" />
+        <canvas key={attempt} ref={canvas} aria-label="Your design in 3D. Drag to turn, tap a part to change it." role="img" />
         {state !== 'ready' ? (
           <div className="st-msg" role="status">
             <p>{{ loading: 'Loading the 3D shoe', none: 'This browser cannot show 3D. You can still choose colours and materials below.', error: 'The 3D view did not load. Check your connection.' }[state]}</p>
-            {state === 'error' ? <button type="button" className="btn line small" onClick={boot}>Try again</button> : null}
+            {state === 'error' ? <button type="button" className="btn line small" onClick={() => setAttempt((n) => n + 1)}>Try again</button> : null}
           </div>
         ) : null}
         <div className="st-views">

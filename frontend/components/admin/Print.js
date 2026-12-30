@@ -1,9 +1,8 @@
 'use client';
 import { useLoad, Wait } from './ui';
 import { code128, inWords } from '@/lib/words';
-import { day } from '@/lib/format';
+import { amount, day } from '@/lib/format';
 
-const amount = (n) => (n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const Place = ({ a }) => <>{a.name}<br />{a.line1}{a.line2 ? <><br />{a.line2}</> : null}<br />{a.city} {a.pin}<br />{a.state}</>;
 
 function Invoice({ o, seller }) {
