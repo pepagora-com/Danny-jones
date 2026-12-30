@@ -1,11 +1,13 @@
+import mongoose from 'mongoose';
+import { config } from '../config.js';
 import { Order, Stock, Coupon, nextNumber } from '../models/index.js';
 import { FLOW, STATUSES, STATUS_NAME } from '../lib/constants.js';
 import { bad, conflict, denied, HttpError } from '../lib/errors.js';
-import { token } from '../lib/util.js';
+import { keyed, token } from '../lib/util.js';
 import { quote } from './pricing.js';
 import { notify } from './mail.js';
 import { shop } from './settings.js';
-import { fetchPayment, refundPayment, razorpayReady } from './razorpay.js';
+import { fetchPayment, orderPayments, paymentRefunds, refundPayment, razorpayReady } from './razorpay.js';
 
 const index = Object.fromEntries(FLOW.map((s, i) => [s[0], i]));
 const PRODUCTION = ['approved', 'queued', 'making', 'quality', 'packing', 'ready'];
@@ -41,9 +43,22 @@ export async function release(order) {
 
 /* ---------------- Placing ---------------- */
 
-export async function placeOrder(input, customer) {
+const waiting = { status: 'received', 'payment.status': 'pending' };
+/** Unpaid orders hold stock, so nobody gets to keep many of them. */
+async function checkOpenOrders(input, visitor) {
+  const { openOrders, openVisitor } = config.limits;
+  const [mine, here] = await Promise.all([
+    Order.countDocuments({ ...waiting, 'customer.email': input.customer.email, 'customer.phone': input.customer.phone }),
+    visitor ? Order.countDocuments({ ...waiting, visitor }) : 0,
+  ]);
+  if (mine >= openOrders || here >= openVisitor) throw new HttpError(429, 'You have several orders that wait for a payment. Pay or cancel one of them first, or try again in half an hour.');
+}
+
+export async function placeOrder(input, customer, from) {
   const again = await Order.findOne({ idempotencyKey: input.idempotencyKey }).select('+accessKey');
   if (again) return again;
+  const visitor = from && keyed(`visitor:${from}`).slice(0, 24);
+  await checkOpenOrders(input, visitor);
 
   const { settings } = await shop();
   const q = await quote({ ...input, state: input.shipTo.state }, { strict: true });
@@ -70,6 +85,7 @@ export async function placeOrder(input, customer) {
       number,
       idempotencyKey: input.idempotencyKey,
       accessKey: token(16),
+      visitor,
       customerId: customer?._id,
       customer: input.customer,
       shipTo: { ...input.shipTo, name: input.shipTo.name || input.customer.name, phone: input.shipTo.phone || input.customer.phone },
@@ -85,7 +101,7 @@ export async function placeOrder(input, customer) {
       payment: { method: input.payment, status: 'pending', amount: q.totals.total },
     });
     // With online payment the confirmation goes out when the money is in
-    if (input.payment === 'cod') await notify('placed', order);
+    if (input.payment === 'cod') await notify('placed', order, { limit: true });
     return order;
   } catch (e) {
     await Promise.all([giveBack(taken), undoCoupon()]);
@@ -148,34 +164,81 @@ export async function confirmGatewayPayment(order, paymentId) {
   return markPaid(order._id, { paymentId, method: 'razorpay' });
 }
 
+const PAID = ['paid', 'partly-refunded'];
+const paise = (n) => Math.round(n * 100) / 100;
+export const refundLeft = (order) => paise(order.payment.amount - order.payment.refunded);
+
+export function checkRefund(order, amount) {
+  const left = refundLeft(order);
+  if (!PAID.includes(order.payment.status)) throw bad('There is no payment to give back.');
+  if (!(amount > 0) || amount !== paise(amount) || amount > left) throw bad(`Enter an amount up to ₹${left}.`, { amount: `Up to ₹${left}` });
+}
+
+/**
+ * Pay money back. The refund is written down before Razorpay is asked. If the
+ * answer gets lost it stays 'checking' and is asked for again with the same key,
+ * so it is never paid twice and never forgotten.
+ */
 export async function refund(order, { amount, reason, reference, by }) {
-  const left = Math.round((order.payment.amount - order.payment.refunded) * 100) / 100;
-  if (!['paid', 'partly-refunded'].includes(order.payment.status)) throw bad('There is no payment to give back.');
-  if (!(amount > 0) || amount > left) throw bad(`Enter an amount up to ₹${left}.`, { amount: `Up to ₹${left}` });
-  const status = amount === left ? 'refunded' : 'partly-refunded';
+  checkRefund(order, amount);
+  const status = amount === refundLeft(order) ? 'refunded' : 'partly-refunded';
+  const id = new mongoose.Types.ObjectId();
   // Reserve the amount first, so two clicks cannot pay back twice
-  const before = order.payment.refunded;
   const held = await Order.updateOne(
-    { _id: order._id, 'payment.refunded': before },
-    { $inc: { 'payment.refunded': amount }, $set: { 'payment.status': status } },
+    { _id: order._id, 'payment.refunded': order.payment.refunded, 'payment.status': order.payment.status },
+    { $inc: { 'payment.refunded': amount }, $set: { 'payment.status': status }, $push: { 'payment.refunds': { _id: id, at: new Date(), amount, reason, reference, by, status: 'checking' } } },
   );
   if (!held.modifiedCount) throw conflict('Someone else has just changed this payment. Load the order again.');
-  let ref = reference;
+  if (order.payment.method === 'razorpay' && order.payment.gatewayPaymentId) return sendRefund(order._id, id);
+  return finishRefund(order._id, id, reference);
+}
+
+/** Ask Razorpay for a refund that is written down. Safe to call again. */
+export async function sendRefund(orderId, id, { again = false } = {}) {
+  const order = await Order.findById(orderId).select('+accessKey');
+  const r = order?.payment.refunds.id(id);
+  if (!r) throw bad('This refund was not found.');
+  if (r.status !== 'checking') return order;
+  const { gatewayPaymentId } = order.payment;
+  let ref;
   try {
-    if (order.payment.method === 'razorpay' && order.payment.gatewayPaymentId && razorpayReady())
-      ref = (await refundPayment(order.payment.gatewayPaymentId, amount, order.number)).id;
+    if (again) ref = (await paymentRefunds(gatewayPaymentId)).find((x) => x.notes?.refund === String(id))?.id;
+    ref ||= (await refundPayment(gatewayPaymentId, r.amount, order.number, String(id))).id;
   } catch (e) {
-    await Order.updateOne({ _id: order._id }, { $inc: { 'payment.refunded': -amount }, $set: { 'payment.status': order.payment.status } });
+    if (!e.definite) {
+      console.error('refund', order.number, e.message);
+      return order; // it may have been paid: keep it and ask again later
+    }
+    await undoRefund(orderId, id, r.amount);
     throw e;
   }
-  const done = await Order.findByIdAndUpdate(
-    order._id,
-    { $push: { 'payment.refunds': { at: new Date(), amount, reason, reference: ref, by, status: 'done' } } },
-    { returnDocument: 'after' },
-  ).select('+accessKey');
-  if (status === 'refunded' && ['cancelled', 'delivered'].includes(done.status)) await setStatus(done, 'refunded', { by, silent: true });
+  return finishRefund(orderId, id, ref);
+}
+
+const pending = (orderId, id) => ({ _id: orderId, 'payment.refunds': { $elemMatch: { _id: id, status: 'checking' } } });
+async function undoRefund(orderId, id, amount) {
+  const done = await Order.findOneAndUpdate(pending(orderId, id), { $inc: { 'payment.refunded': -amount }, $set: { 'payment.refunds.$.status': 'failed' } }, { returnDocument: 'after' });
+  if (!done) return;
+  const refunded = done.payment.refunded;
+  await Order.updateOne({ _id: orderId, 'payment.refunded': refunded }, { $set: { 'payment.status': refunded > 0.005 ? 'partly-refunded' : 'paid' } });
+}
+async function finishRefund(orderId, id, reference) {
+  let done = await Order.findOneAndUpdate(pending(orderId, id), { $set: { 'payment.refunds.$.status': 'done', 'payment.refunds.$.reference': reference } }, { returnDocument: 'after' }).select('+accessKey');
+  if (!done) return Order.findById(orderId).select('+accessKey');
+  const { amount, by } = done.payment.refunds.id(id);
+  if (done.payment.status === 'refunded' && !done.payment.refunds.some((r) => r.status === 'checking') && ['cancelled', 'delivered'].includes(done.status))
+    done = await setStatus(done, 'refunded', { by, silent: true });
   await notify('refund', done, { amount, by });
   return done;
+}
+/** Ask again for refunds whose answer got lost. */
+export async function settleRefunds(minutes = 5) {
+  const old = new Date(Date.now() - minutes * 6e4);
+  const rows = await Order.find({ 'payment.refunds': { $elemMatch: { status: 'checking', at: { $lt: old } } } }).limit(50);
+  for (const o of rows)
+    for (const r of o.payment.refunds.filter((x) => x.status === 'checking' && x.at < old))
+      await (o.payment.gatewayPaymentId ? sendRefund(o._id, r._id, { again: true }) : finishRefund(o._id, r._id, r.reference)).catch((e) => console.error('refund', o.number, e.message));
+  return rows.length;
 }
 
 /* ---------------- Stages ---------------- */
@@ -200,7 +263,7 @@ export function checkMove(order, to, can) {
   if (['received', 'paid'].includes(to) && !can('stage')) throw denied();
 }
 
-export async function setStatus(order, to, { by, note, silent } = {}) {
+export async function setStatus(order, to, { by, note, silent, why = note, limit } = {}) {
   const set = { status: to };
   if (to === 'delivered' && order.payment.method === 'cod' && order.payment.status === 'pending') {
     set['payment.status'] = 'paid';
@@ -214,7 +277,7 @@ export async function setStatus(order, to, { by, note, silent } = {}) {
   ).select('+accessKey');
   if (!next) throw conflict('Someone else has just moved this order. Load it again.');
   if (to === 'cancelled') await release(next);
-  if (!silent) await notify(to, next, { why: note, by });
+  if (!silent) await notify(to, next, { why, by, limit });
   return next;
 }
 
@@ -236,17 +299,36 @@ export async function makeInvoice(order) {
   return Order.findByIdAndUpdate(order._id, { $set: { 'invoice.number': number } }, { returnDocument: 'after' });
 }
 
-/** Online orders that were never paid give their stock back after a day. */
-export async function expireUnpaid(hours = 24) {
+/** Online orders that were not paid in time give their stock and coupon back. */
+export async function expireUnpaid(minutes = config.holdMinutes) {
   const old = await Order.find({
     status: 'received',
     'payment.method': { $in: ['razorpay', 'test'] },
     'payment.status': 'pending',
-    createdAt: { $lt: new Date(Date.now() - hours * 36e5) },
-  }).limit(100);
-  for (const o of old)
-    await setStatus(o, 'cancelled', { by: 'System', note: 'The payment was not made within a day.', silent: true }).catch(() => {});
-  return old.length;
+    createdAt: { $lt: new Date(Date.now() - minutes * 6e4) },
+  }).sort('createdAt').limit(1000);
+  let n = 0;
+  for (const o of old) {
+    if (await stillPaying(o)) continue;
+    const done = await setStatus(o, 'cancelled', { by: 'System', note: 'The payment was not made in time.', silent: true }).catch(() => null);
+    if (done) n++;
+  }
+  return n;
+}
+/** Money may be on its way although the customer has closed the page. */
+async function stillPaying(o) {
+  if (!o.payment.gatewayOrderId || !razorpayReady()) return false;
+  const age = (Date.now() - o.createdAt) / 36e5;
+  try {
+    const tries = await orderPayments(o.payment.gatewayOrderId);
+    const paid = tries.find((p) => p.status === 'captured');
+    if (paid) return !!(await confirmGatewayPayment(o, paid.id));
+    if (tries.some((p) => p.status === 'authorized')) return age < 24;
+    return tries.some((p) => p.status === 'created') && age < 1;
+  } catch (e) {
+    console.error('payment check', o.number, e.message);
+    return age < 24;
+  }
 }
 
 export { STATUS_NAME };

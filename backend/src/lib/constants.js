@@ -50,6 +50,7 @@ export const RETURN_REASONS = [
 
 /** What a member of staff may do. */
 export const RIGHTS = [
+  ['orders', 'See orders'],
   ['stage', 'Move an order to any stage'],
   ['make', 'Move an order through production'],
   ['send', 'Mark parcels as sent and delivered'],
@@ -76,28 +77,28 @@ export const ROLES = {
   ops: {
     name: 'Operations manager',
     note: 'Orders, production, parcels, returns, stock and all figures.',
-    can: 'stage make send cancel notes team money refund contact ship return invoice msg stock people reports'.split(' '),
+    can: 'orders stage make send cancel notes team money refund contact ship return invoice msg stock people reports'.split(' '),
   },
   order: {
     name: 'Order manager',
     note: 'Orders, payments, invoices, returns and customers.',
-    can: 'stage make cancel notes team money refund contact return invoice msg people'.split(' '),
+    can: 'orders stage make cancel notes team money refund contact return invoice msg people'.split(' '),
   },
   prod: {
     name: 'Production manager',
     note: 'The production board and design sheets. No prices and no customer contacts.',
-    can: 'make notes team stock'.split(' '),
+    can: 'orders make notes team stock'.split(' '),
   },
   stock: { name: 'Catalogue manager', note: 'Products, materials, prices, stock and pages.', can: 'stock shoes content'.split(' ') },
   ship: {
     name: 'Shipping manager',
     note: 'Parcels, labels, tracking and returns.',
-    can: 'send notes contact ship return'.split(' '),
+    can: 'orders send notes contact ship return'.split(' '),
   },
   help: {
     name: 'Customer support',
     note: 'Customers, their orders and requests for help. No figures.',
-    can: 'notes contact return msg people'.split(' '),
+    can: 'orders notes contact return msg people'.split(' '),
   },
 };
 

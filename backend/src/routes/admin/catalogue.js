@@ -4,11 +4,13 @@ import mongoose from 'mongoose';
 import { Category, Coupon, Customer, Featured, Material, MessageTemplate, Order, Page, Palette, Product, Review, Setting, Stock, Subscriber } from '../../models/index.js';
 import { need } from '../../middleware/auth.js';
 import { bad, conflict, missing, parse } from '../../lib/errors.js';
-import { csvCell, escapeRegex, page, slugify, text } from '../../lib/util.js';
+import { csvCell, escapeRegex, keyed, page, slugify, text } from '../../lib/util.js';
 import { forgetShop, shop } from '../../services/settings.js';
 import { lookDesign, priceDesign, cleanDesign } from '../../services/designs.js';
 import { receive, savePicture } from '../../services/uploads.js';
 import { record, refreshSite } from '../../services/site.js';
+import { erasePerson, exportPerson } from '../../services/privacy.js';
+import { REFUND_LIMIT } from './orders.js';
 
 const r = Router();
 const id = (v) => {
@@ -250,7 +252,7 @@ const SETTINGS = {
   teams: z.array(z.object({ id: z.string(), name: z.string().min(1), lead: z.string().default('') })),
   returns: z.object({ on: z.boolean(), days: z.number().int().min(0).max(90), text: z.string() }),
   promo: z.object({ on: z.boolean(), text: z.string().max(200) }),
-  payments: z.object({ cod: z.boolean(), codMax: z.number().min(0).nullish() }),
+  payments: z.object({ cod: z.boolean(), codMax: z.number().min(0).nullish(), refundLimit: z.number().min(0).max(1e7).default(REFUND_LIMIT) }),
   seo: z.object({ googleVerification: z.string().max(200).default(''), gtmId: z.string().regex(/^(GTM-[A-Z0-9]+)?$/, 'Looks like GTM-XXXXXXX').default(''), gaId: z.string().regex(/^(G-[A-Z0-9]+)?$/, 'Looks like G-XXXXXXX').default('') }),
   stageDays: z.record(z.string(), z.number().min(0).max(365)),
   invoice: z.object({ prefix: z.string().regex(/^[A-Z0-9]{1,6}$/, '1 to 6 capital letters or digits'), start: z.number().int().min(1) }),
@@ -261,7 +263,7 @@ r.get('/settings', need('admin'), async (req, res) => {
 });
 r.put('/settings/:key', need('admin'), async (req, res) => {
   const key = text(req.params.key);
-  if (!SETTINGS[key]) throw missing('This setting');
+  if (!Object.hasOwn(SETTINGS, key)) throw missing('This setting');
   const value = parse(SETTINGS[key], req.body.value);
   await Setting.updateOne({ _id: key }, { $set: { value } }, { upsert: true });
   forgetShop();
@@ -308,6 +310,7 @@ r.get('/customers', need('people'), async (req, res) => {
     { $facet: { rows: [{ $skip: skip }, { $limit: limit }], total: [{ $count: 'n' }] } },
   ]);
   const total = rows[0].total[0]?.n || 0;
+  if (contact) record(req, 'Looked at the customer list', words ? 'search' : 'all', { page: number });
   res.json({ rows: rows[0].rows.map(({ _id, phone, spent, ...c }) => ({ ...c, ...(contact ? { email: _id, phone } : {}), ...(req.can('money') ? { spent } : {}) })), total, page: number, pages: Math.ceil(total / limit) });
 });
 r.get('/customers/:email', need('contact'), async (req, res) => {
@@ -315,7 +318,21 @@ r.get('/customers/:email', need('contact'), async (req, res) => {
   const [account, orders] = await Promise.all([Customer.findOne({ email }).lean(), Order.find({ 'customer.email': email }).sort('-createdAt').limit(100).select('number createdAt status totals.total payment.status items.name').lean()]);
   if (!account && !orders.length) throw missing('This customer');
   if (!req.can('money')) orders.forEach((o) => delete o.totals);
+  record(req, 'Opened a customer', email);
   res.json({ email, account: account && { name: account.name, phone: account.phone, addresses: account.addresses, note: account.note, blocked: account.blocked, joined: account.createdAt }, orders });
+});
+/* Requests of a customer about their data */
+r.get('/customers/:email/export', need('admin'), async (req, res) => {
+  const email = text(req.params.email).toLowerCase();
+  const data = await exportPerson({ email });
+  record(req, 'Exported the data of a customer', email);
+  res.attachment('customer-data.json').json(data);
+});
+r.post('/customers/:email/erase', need('admin'), async (req, res) => {
+  const email = text(req.params.email).toLowerCase();
+  const done = await erasePerson(email);
+  record(req, 'Erased a customer', keyed(email).slice(0, 12), done);
+  res.json(done);
 });
 r.patch('/customers/:email', need('contact'), async (req, res) => {
   const d = parse(z.object({ note: z.string().max(2000).optional(), blocked: z.boolean().optional() }), req.body);
@@ -339,6 +356,7 @@ r.put('/reviews/:id', need('people'), async (req, res) => {
 });
 r.get('/subscribers.csv', need('contact'), async (req, res) => {
   const rows = await Subscriber.find().sort('-createdAt').lean();
+  record(req, 'Downloaded the newsletter list', `${rows.length} addresses`);
   res.type('text/csv').attachment('subscribers.csv').send(['Email,Date', ...rows.map((s) => [s.email, s.createdAt.toISOString().slice(0, 10)].map(csvCell).join(','))].join('\r\n'));
 });
 

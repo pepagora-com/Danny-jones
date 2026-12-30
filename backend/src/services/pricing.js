@@ -141,6 +141,7 @@ export async function quote(input, { strict = false } = {}) {
       Object.assign(line, {
         design,
         look: design.look,
+        lookName: look.name,
         width,
         widthText: WIDTHS[width] || '',
         customised: !cost.standard,

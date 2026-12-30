@@ -2,16 +2,19 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { Customer, Design, Order, Product, Review } from '../models/index.js';
-import { needCustomer, signInCustomer, signOutCustomer } from '../middleware/auth.js';
+import { deviceOf, needCustomer, signInCustomer, signOutCustomer } from '../middleware/auth.js';
 import { bad, conflict, HttpError, missing, parse } from '../lib/errors.js';
-import { addDays, sha256, text, token } from '../lib/util.js';
+import { addDays, greeting, sha256, text, token } from '../lib/util.js';
 import { config } from '../config.js';
-import { sendMail } from '../services/mail.js';
+import { hit, signInGuard } from '../lib/guard.js';
+import { checkPassword } from '../lib/passwords.js';
+import { mailReady, sendMail } from '../services/mail.js';
+import { eraseAccount, exportPerson } from '../services/privacy.js';
 import { cleanDesign, priceDesign } from '../services/designs.js';
 import { shop } from '../services/settings.js';
 import { card } from './catalog.js';
 import { publicOrder } from './orders.js';
-import { addressSchema, phone } from './schemas.js';
+import { addressSchema, personName, phone } from './schemas.js';
 
 const r = Router();
 const password = z.string().min(8, 'Use 8 characters or more').max(72, 'Use at most 72 characters');
@@ -20,52 +23,81 @@ const decoy = bcrypt.hashSync(token(), 11);
 
 r.get('/me', (req, res) => res.json({ me: me(req.customer) || null }));
 
-r.post('/register', async (req, res) => {
-  const d = parse(z.object({ name: z.string().trim().min(1, 'Enter your name').max(100), email: z.email('Enter a valid email address'), password, phone: phone.optional().or(z.literal('')), news: z.boolean().optional() }), req.body);
-  const email = d.email.toLowerCase();
-  if (await Customer.exists({ email })) throw new HttpError(409, 'There is already an account with this email. Sign in instead.', { email: 'Already in use' });
-  const c = await Customer.create({ ...d, email, password: await bcrypt.hash(d.password, 11) }).catch((e) => {
-    if (e.code === 11000) throw conflict('There is already an account with this email.');
-    throw e;
-  });
-  signInCustomer(res, c);
-  res.status(201).json({ me: me(c) });
-});
+const sendLink = (to, name, subject, text, path) => sendMail({ to, subject, body: `Hello ${greeting(name)}, ${text}\n\n${config.siteUrl}${path}\n\nIf you did not ask for this, you can ignore this message.` });
 
-r.post('/login', async (req, res) => {
-  const d = parse(z.object({ email: z.string().max(200), password: z.string().max(200) }), req.body);
-  const c = await Customer.findOne({ email: d.email.trim().toLowerCase() }).select('+password');
-  const ok = await bcrypt.compare(d.password, c?.password || decoy); // same time with or without an account
-  if (!c || !ok || c.blocked) throw new HttpError(401, 'The email or the password is not right.');
+r.post('/register', async (req, res) => {
+  const d = parse(z.object({ name: personName(), email: z.email('Enter a valid email address'), password, phone: phone.optional().or(z.literal('')), news: z.boolean().optional() }), req.body);
+  const email = d.email.toLowerCase();
+  await checkPassword(d.password, email);
+  const hash = await bcrypt.hash(d.password, 11);
+  const old = await Customer.findOne({ email });
+  if (!mailReady()) {
+    if (old) throw new HttpError(409, 'There is already an account with this email. Sign in instead.', { email: 'Already in use' });
+    const c = await Customer.create({ ...d, email, password: hash, verified: true });
+    signInCustomer(res, c);
+    return res.status(201).json({ me: me(c) });
+  }
+  // The answer is the same whether the account exists or not; the email tells its owner
+  res.status(202).json({ sent: true });
+  if (!(await hit(`mail:${email}`, 6, 60))) return;
+  if (old && old.verified !== false) {
+    await sendLink(email, old.name, 'You already have an account', 'somebody wanted to open an account at Danny & Jones with this email address, but you already have one. Sign in or choose a new password here:', '/account');
+    return;
+  }
+  const key = token(24);
+  const values = { name: d.name, phone: d.phone, news: !!d.news, password: hash, verified: false, confirm: { hash: sha256(key), until: addDays(new Date(), 1) } };
+  const saved = await Customer.updateOne({ email, verified: old ? false : { $exists: false } }, { $set: values }, { upsert: !old }).catch(() => null);
+  if (saved) await sendLink(email, d.name, 'Confirm your email address', 'open this link within one day to finish your account at Danny & Jones:', `/account/confirm#key=${key}`);
+});
+/** Needs the password too, so nobody can prepare an account for somebody else's address. */
+r.post('/confirm', async (req, res) => {
+  const d = parse(z.object({ key: z.string().min(10).max(100), password: z.string().max(200) }), req.body);
+  const c = await Customer.findOne({ 'confirm.hash': sha256(d.key), 'confirm.until': { $gt: new Date() } }).select('+password');
+  if (!c) throw bad('This link has been used or is too old. Create the account again to get a new one.');
+  if (!(await hit(`confirm:${c.id}`, 10, 60)) || !(await bcrypt.compare(d.password, c.password))) throw bad('The password is not right.', { password: 'Not right' });
+  await Customer.updateOne({ _id: c._id }, { $set: { verified: true }, $unset: { confirm: 1 } });
   signInCustomer(res, c);
   res.json({ me: me(c) });
 });
 
-r.post('/logout', (req, res) => {
-  signOutCustomer(res);
+r.post('/login', async (req, res) => {
+  const d = parse(z.object({ email: z.string().max(200), password: z.string().max(200) }), req.body);
+  const email = d.email.trim().toLowerCase();
+  const c = await Customer.findOne({ email }).select('+password');
+  const guard = await signInGuard(req, 'customer', email, deviceOf(req, 'customer', c));
+  const ok = await bcrypt.compare(d.password, c?.password || decoy); // same time with or without an account
+  if (!guard.ok) throw new HttpError(429, 'Too many wrong passwords. Wait 15 minutes, or choose a new password.');
+  if (!c || !ok || c.blocked) throw new HttpError(401, 'The email or the password is not right.');
+  await guard.passed();
+  if (c.verified === false) throw new HttpError(403, 'Please open the link in our email first. To get a new one, create the account again.');
+  signInCustomer(res, c);
+  res.json({ me: me(c) });
+});
+
+r.post('/logout', async (req, res) => {
+  await signOutCustomer(req, res);
   res.json({ ok: true });
 });
 
 r.post('/forgot', async (req, res) => {
   const { email } = parse(z.object({ email: z.email('Enter a valid email address') }), req.body);
   const c = await Customer.findOne({ email: email.toLowerCase() });
-  if (c) {
+  res.json({ ok: true }); // never says whether the account exists
+  if (c && (await hit(`forgot:${c.id}`, 3, 60))) {
     const key = token(24);
     await Customer.updateOne({ _id: c._id }, { reset: { hash: sha256(key), until: addDays(new Date(), 1 / 24) } });
-    sendMail({
-      to: c.email,
-      subject: 'Choose a new password',
-      body: `Hello ${c.name.split(' ')[0]}, open this link within one hour to choose a new password for Danny & Jones:\n\n${config.siteUrl}/account/reset?key=${key}\n\nIf you did not ask for this, you can ignore this message.`,
-    });
+    await sendLink(c.email, c.name, 'Choose a new password', 'open this link within one hour to choose a new password for Danny & Jones:', `/account/reset#key=${key}`);
   }
-  res.json({ ok: true }); // never says whether the account exists
 });
 
 r.post('/reset', async (req, res) => {
   const d = parse(z.object({ key: z.string().min(10).max(100), password }), req.body);
-  const c = await Customer.findOneAndUpdate(
-    { 'reset.hash': sha256(d.key), 'reset.until': { $gt: new Date() } },
-    { $set: { password: await bcrypt.hash(d.password, 11) }, $unset: { reset: 1 }, $inc: { session: 1 } },
+  const link = { 'reset.hash': sha256(d.key), 'reset.until': { $gt: new Date() } };
+  const who = await Customer.findOne(link).select('email');
+  if (who) await checkPassword(d.password, who.email);
+  const c = who && !who.blocked && await Customer.findOneAndUpdate(
+    { _id: who._id, ...link },
+    { $set: { password: await bcrypt.hash(d.password, 11), verified: true }, $unset: { reset: 1, confirm: 1 }, $inc: { session: 1 } },
     { returnDocument: 'after' },
   );
   if (!c) throw bad('This link has been used or is too old. Ask for a new one.');
@@ -92,19 +124,33 @@ r.post('/designs', async (req, res) => {
 r.use(needCustomer);
 
 r.patch('/me', async (req, res) => {
-  const d = parse(z.object({ name: z.string().trim().min(1, 'Enter your name').max(100).optional(), phone: phone.optional().or(z.literal('')), news: z.boolean().optional() }), req.body);
+  const d = parse(z.object({ name: personName().optional(), phone: phone.optional().or(z.literal('')), news: z.boolean().optional() }), req.body);
   Object.assign(req.customer, d);
   await req.customer.save();
   res.json({ me: me(req.customer) });
 });
 r.post('/password', async (req, res) => {
   const d = parse(z.object({ current: z.string().max(200), password }), req.body);
-  const c = await Customer.findById(req.customer._id).select('+password');
+  const c = await Customer.findById(req.customer._id).select('+password +reset');
+  if (!(await hit(`own:${c.id}`, 10, 15))) throw new HttpError(429, 'Too many tries. Wait 15 minutes.');
   if (!(await bcrypt.compare(d.current, c.password))) throw bad('The current password is not right.', { current: 'Not right' });
+  await checkPassword(d.password, c.email);
   c.password = await bcrypt.hash(d.password, 11);
+  c.set('reset', undefined); // a link that is still under way stops working
   c.session += 1; // signs out other devices
   await c.save();
   signInCustomer(res, c);
+  res.json({ ok: true });
+});
+/** Everything the shop keeps about this account. */
+r.get('/export', async (req, res) => res.attachment('my-danny-and-jones-data.json').json(await exportPerson({ id: req.customer._id })));
+r.post('/delete', async (req, res) => {
+  const d = parse(z.object({ password: z.string().max(200) }), req.body);
+  const c = await Customer.findById(req.customer._id).select('+password');
+  if (!(await hit(`own:${c.id}`, 10, 15))) throw new HttpError(429, 'Too many tries. Wait 15 minutes.');
+  if (!(await bcrypt.compare(d.password, c.password))) throw bad('The password is not right.', { password: 'Not right' });
+  await eraseAccount(c);
+  await signOutCustomer(req, res);
   res.json({ ok: true });
 });
 r.post('/addresses', async (req, res) => {
@@ -149,7 +195,7 @@ r.post('/reviews', async (req, res) => {
   const o = await Order.findOne({ number: d.order, customerId: req.customer._id, status: 'delivered' });
   const line = o?.items.find((i) => i.slug === d.product);
   if (!line) throw bad('You can review a product after it has been delivered.');
-  await Review.create({ order: o._id, product: line.product, customer: req.customer._id, name: req.customer.name.split(' ')[0], rating: d.rating, text: d.text }).catch((e) => {
+  await Review.create({ order: o._id, product: line.product, customer: req.customer._id, name: greeting(req.customer.name), rating: d.rating, text: d.text }).catch((e) => {
     if (e.code === 11000) throw conflict('You have already reviewed this pair.');
     throw e;
   });

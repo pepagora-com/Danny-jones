@@ -1,4 +1,4 @@
-/** Create an administrator or give one a new password: npm run admin -- name@example.com "New password" "Name" */
+/** Create an administrator or give one a new password and a new authenticator app: npm run admin -- name@example.com "New password" "Name" */
 import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import { connect } from '../src/db.js';
@@ -12,7 +12,7 @@ if (!email || !password || password.length < 10) {
 await connect();
 await Staff.findOneAndUpdate(
   { email: email.toLowerCase() },
-  { $set: { password: await bcrypt.hash(password, 12), role: 'super', active: true, fails: 0, lockedUntil: null, mustChange: false }, $inc: { session: 1 }, $setOnInsert: { name: name || 'Administrator' } },
+  { $set: { password: await bcrypt.hash(password, 12), role: 'super', active: true, mustChange: false, twoStep: false }, $unset: { two: 1 }, $inc: { session: 1 }, $setOnInsert: { name: name || 'Administrator' } },
   { upsert: true },
 );
 console.log(`Administrator ${email} is ready.`);

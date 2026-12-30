@@ -7,6 +7,7 @@ import mongoose from 'mongoose';
 // Runs against a throw-away database; needs a MongoDB on this machine
 Object.assign(process.env, {
   NODE_ENV: 'test', SITE_URL: 'http://localhost:3000', ALLOW_TEST_PAYMENTS: 'true', FRONTEND_URL: 'http://127.0.0.1:9',
+  STAFF_TWO_STEP: 'false', MAX_OPEN_ORDERS: '999', MAX_OPEN_ORDERS_VISITOR: '999',
   MONGO_URL: process.env.TEST_MONGO_URL || 'mongodb://127.0.0.1:27017/danny_jones_test',
   ADMIN_EMAIL: 'boss@example.com', ADMIN_PASSWORD: 'first-password', RAZORPAY_WEBHOOK_SECRET: 'hook', UPLOAD_DIR: '/tmp/dj-test-uploads',
 });
@@ -69,7 +70,7 @@ const place = async (body) => {
 const slugOf = {};
 const paidOrder = async (items = [AZOR]) => {
   const o = await place(orderBody(items));
-  const r = await anyone('POST', `/orders/${o.number}/test-payment?key=${o.key}`);
+  const r = await anyone('POST', `/orders/${o.number}/test-payment`);
   assert.equal(r.data.order.status, 'paid');
   return o;
 };
@@ -126,11 +127,13 @@ test('two clicks make one order', async () => {
 
 test('orders are private', async () => {
   const o = await place(orderBody([AZOR]));
-  assert.equal((await anyone('GET', `/orders/${o.number}`)).status, 404);
-  assert.equal((await anyone('GET', `/orders/${o.number}?key=wrong`)).status, 404);
-  assert.equal((await anyone('GET', `/orders/${o.number}?key=${o.key}`)).status, 200);
+  const other = client();
+  assert.equal(o.key, undefined);
+  assert.equal((await anyone('GET', `/orders/${o.number}`)).status, 200, 'the browser that ordered');
+  assert.equal((await other('GET', `/orders/${o.number}`)).status, 404);
   assert.equal((await anyone('POST', '/orders/track', { number: o.number, contact: 'other@example.com' })).status, 404);
-  assert.equal((await anyone('POST', '/orders/track', { number: o.number, contact: '9876543210' })).data.key, o.key);
+  const found = await other('POST', '/orders/track', { number: o.number, contact: '9876543210' });
+  assert.deepEqual(found.data, { number: o.number });
   assert.equal((await anyone('GET', '/admin/orders')).status, 401);
   assert.equal((await anyone('POST', '/orders/quote', { items: [] }, { origin: 'https://evil.example' })).status, 403);
 });
@@ -154,7 +157,7 @@ test('the last pair is sold once', async () => {
   const won = rs.find((r) => r.status === 201).data;
   assert.equal((await M.Stock.findOne({ product: add.data.id })).qty, 0);
   // Cancelling twice at once gives the pair back once
-  await Promise.all([1, 2].map(() => anyone('POST', `/orders/${won.number}/cancel?key=${won.key}`)));
+  await Promise.all([1, 2].map(() => anyone('POST', `/orders/${won.number}/cancel`)));
   assert.equal((await M.Stock.findOne({ product: add.data.id })).qty, 1);
   // A shoe from the shelf arrives sooner; when it is gone the next one is made to order
   await boss('PUT', '/admin/stock', { product: String(p._id), rows: [{ look: 0, size: 9, qty: 1 }] });
@@ -174,7 +177,7 @@ test('the whole life of an order', async () => {
   const url = `/admin/orders/${o.number}`;
   const move = (to, note) => boss('POST', `${url}/status`, { to, note });
   assert.equal((await move('approved')).status, 400, 'unpaid orders do not go into production');
-  await anyone('POST', `/orders/${o.number}/test-payment?key=${o.key}`);
+  await anyone('POST', `/orders/${o.number}/test-payment`);
   for (const to of ['approved', 'queued', 'making', 'quality', 'packing', 'ready']) assert.equal((await move(to)).status, 200, to);
   assert.equal((await move('shipped')).status, 400, 'needs a parcel');
   assert.equal((await boss('PUT', `${url}/shipment`, { courier: 'Delhivery', tracking: 'AB123', url: 'https://www.delhivery.com/' })).status, 200);
@@ -186,11 +189,11 @@ test('the whole life of an order', async () => {
   assert.match(number, /^DJ\/\d\d-\d\d\/0001$/);
   assert.ok(i1.status === 200 && i2.status === 200);
 
-  const seen = (await anyone('GET', `/orders/${o.number}?key=${o.key}`)).data.order;
+  const seen = (await anyone('GET', `/orders/${o.number}`)).data.order;
   assert.equal(seen.statusName, 'Delivered');
   assert.equal(seen.notes, undefined);
-  assert.equal((await anyone('POST', `/orders/${o.number}/returns?key=${o.key}`, { kind: 'return', reason: 'Too small' })).status, 201);
-  assert.equal((await anyone('POST', `/orders/${o.number}/returns?key=${o.key}`, { kind: 'return', reason: 'Too small' })).status, 400);
+  assert.equal((await anyone('POST', `/orders/${o.number}/returns`, { kind: 'return', reason: 'Too small' })).status, 201);
+  assert.equal((await anyone('POST', `/orders/${o.number}/returns`, { kind: 'return', reason: 'Too small' })).status, 400);
   const back = (await boss('GET', url)).data.order.returns[0]._id;
   assert.equal((await boss('POST', `${url}/returns/${back}`, { to: 'received' })).status, 200);
   assert.equal((await boss('POST', `${url}/returns/${back}`, { to: 'refunded' })).status, 400);
@@ -235,9 +238,9 @@ test('payment messages from Razorpay are checked and counted once', async () => 
   assert.equal(await M.Outbox.countDocuments({ number: o.number, event: 'paid' }), 1);
 });
 
-test('unpaid orders close after a day', async () => {
+test('unpaid orders close after half an hour', async () => {
   const o = await place(orderBody([AZOR]));
-  await M.Order.collection.updateOne({ number: o.number }, { $set: { createdAt: new Date(Date.now() - 25 * 36e5) } });
+  await M.Order.collection.updateOne({ number: o.number }, { $set: { createdAt: new Date(Date.now() - 31 * 6e4) } });
   await expireUnpaid();
   assert.equal((await M.Order.findOne({ number: o.number })).status, 'cancelled');
 });
@@ -302,7 +305,7 @@ test('customers: account, addresses, saved designs, password reset', async () =>
   assert.equal((await c('PUT', `/account/wishlist/${AZOR.product}`)).data.on, true);
   const o = await c('POST', '/orders', orderBody([AZOR]));
   assert.equal((await c('GET', '/account/orders')).data.orders[0].number, o.data.number);
-  assert.equal((await c('GET', `/orders/${o.data.number}`)).status, 200, 'own orders open without the key');
+  assert.equal((await c('GET', `/orders/${o.data.number}`)).status, 200, 'own orders open');
   assert.equal((await c('GET', '/admin/orders')).status, 401);
   assert.deepEqual((await anyone('POST', '/account/forgot', { email: 'nobody@example.com' })).data, { ok: true });
 });

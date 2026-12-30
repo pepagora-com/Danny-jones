@@ -184,6 +184,9 @@ const customer = new Schema(
     phone: String,
     password: { type: String, select: false },
     session: { type: Number, default: 0 },
+    /** false until the link in the email was used; missing on accounts from before */
+    verified: Boolean,
+    confirm: { type: { _id: false, hash: String, until: Date }, select: false },
     addresses: [{ ...address, main: Boolean }],
     wishlist: [{ _id: false, product: { type: ObjectId, ref: 'Product' }, look: Number }],
     news: { type: Boolean, default: false },
@@ -203,8 +206,9 @@ const staff = new Schema(
     active: { type: Boolean, default: true },
     session: { type: Number, default: 0 },
     mustChange: { type: Boolean, default: false },
-    fails: { type: Number, default: 0 },
-    lockedUntil: Date,
+    /** Codes of an authenticator app; the secrets are encrypted */
+    twoStep: { type: Boolean, default: false },
+    two: { type: { _id: false, secret: String, next: String, last: Number, recovery: [String] }, select: false },
     lastSeen: Date,
   },
   opts,
@@ -248,6 +252,8 @@ const order = new Schema(
     number: { type: String, unique: true, required: true },
     idempotencyKey: { type: String, unique: true, sparse: true },
     accessKey: { type: String, required: true, select: false },
+    code: { type: { _id: false, hash: String, until: Date, tries: Number }, select: false },
+    visitor: { type: String, select: false, index: true },
     customerId: { type: ObjectId, ref: 'Customer', index: true },
     customer: { name: String, email: { type: String, lowercase: true, index: true }, phone: String },
     shipTo: address,
@@ -261,6 +267,7 @@ const order = new Schema(
         type: { type: String },
         name: String,
         option: String,
+        lookName: String,
         look: Number,
         size: String,
         sizeText: String,
@@ -312,6 +319,8 @@ const order = new Schema(
       refunds: [{ at: Date, amount: Number, reference: String, reason: String, by: String, status: String }],
       refunded: { type: Number, default: 0 },
     },
+    /** Refunds that wait for a second person */
+    refundRequests: [{ at: { type: Date, default: Date.now }, amount: Number, reason: String, reference: String, by: String, byId: ObjectId, status: { type: String, default: 'waiting' }, decidedBy: String }],
     shipment: {
       courier: String,
       tracking: String,
@@ -356,6 +365,13 @@ const audit = new Schema(
 );
 audit.index({ createdAt: -1 });
 
+/** Counters for lib/guard.js; MongoDB removes them when their time is over. */
+const throttle = new Schema({ _id: String, n: Number, until: Date });
+throttle.index({ until: 1 }, { expireAfterSeconds: 0 });
+/** Sessions that were signed out before their time. */
+const revoked = new Schema({ _id: String, until: Date });
+revoked.index({ until: 1 }, { expireAfterSeconds: 0 });
+
 export const Product = model('Product', product);
 export const Category = model('Category', category);
 export const Material = model('Material', material);
@@ -375,6 +391,8 @@ export const Order = model('Order', order);
 export const Counter = model('Counter', counter);
 export const Outbox = model('Outbox', outbox);
 export const Audit = model('Audit', audit);
+export const Throttle = model('Throttle', throttle);
+export const Revoked = model('Revoked', revoked);
 
 /** Next number of a series, safe with many orders at once. */
 export async function nextNumber(name, start = 1) {

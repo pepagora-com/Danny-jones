@@ -89,7 +89,7 @@ export function cleanDesign(product, given) {
   const kinds = ['name', 'initials', 'text', 'mark', 'amp', 'art'];
   const text = (Array.isArray(given.text) ? given.text : [])
     .slice(0, 8)
-    .filter((t) => isObject(t) && kinds.includes(t.kind) && (PLACES[t.place] || t.place === 'free'))
+    .filter((t) => isObject(t) && kinds.includes(t.kind) && (Object.hasOwn(PLACES, t.place) || t.place === 'free'))
     .filter((t) => (t.kind === 'art' ? ART.test(t.src) : ['mark', 'amp'].includes(t.kind) || String(t.value || '').trim()))
     .map((t, i) =>
       only({
