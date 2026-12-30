@@ -12,7 +12,8 @@
     "seed": "node --env-file=.env seed/seed.js",
     "seed:reset-catalog": "node --env-file=.env seed/seed.js --reset-catalog",
     "admin": "node --env-file=.env seed/admin.js",
-    "test": "node --test"
+    "test": "node --test",
+    "test:unit": "node --test test/unit.test.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
