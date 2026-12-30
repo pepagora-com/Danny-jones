@@ -23,7 +23,7 @@ function SignIn() {
     setError(null);
     try {
       const r = await api(`/account/${mode}`, { body });
-      if (mode === 'forgot') return setSent(true);
+      if (mode === 'forgot' || r.sent) return setSent(true);
       bag.setMe(r.me);
       const next = new URLSearchParams(location.search).get('next');
       if (next && /^\/[a-z]/.test(next)) router.push(next);
@@ -34,7 +34,7 @@ function SignIn() {
   return (
     <div className="wrap page">
       <h1>{{ login: 'Sign in', register: 'Create an account', forgot: 'Forgot your password?' }[mode]}</h1>
-      {sent ? <p className="note" role="status">If there is an account with this email, a link is on its way. It works for one hour.</p> : (
+      {sent ? <p className="note" role="status">{mode === 'forgot' ? 'If there is an account with this email, a link is on its way. It works for one hour.' : 'We have sent you an email. Open the link in it to finish your account. It works for one day.'}</p> : (
         <form className="form narrow" onSubmit={submit} noValidate key={mode}>
           {mode === 'register' ? <Field label="Full name" name="name" autoComplete="name" error={error?.fields.name} required /> : null}
           <Field label="Email" name="email" type="email" autoComplete="email" error={error?.fields.email} required />
@@ -118,7 +118,7 @@ export default function AccountView({ options, slugs }) {
             <Field label="New password" name="password" type="password" autoComplete="new-password" error={errors.password} hint="8 characters or more" />
             <button className="btn line">Change</button>
           </form>
-          <section className="form">
+          <section className="form" style={{ alignContent: 'start' }}>
             <h2>Addresses</h2>
             {me.addresses.map((a) => <div key={a._id} className="row"><p>{a.name ? `${a.name}, ` : ''}{a.line1}, {a.city} {a.pin}{a.main ? <span className="state" style={{ marginLeft: 8 }}>Main</span> : null}</p><button type="button" className="link small-text" onClick={() => run(() => api(`/account/addresses/${a._id}`, { method: 'DELETE' }), 'Removed.')}>Remove</button></div>)}
             {adding ? (
@@ -127,6 +127,18 @@ export default function AccountView({ options, slugs }) {
                 <button className="btn line">Save the address</button>
               </form>
             ) : <button type="button" className="btn line" onClick={() => setAdding({})}>Add an address</button>}
+          </section>
+          <section className="form" style={{ alignContent: 'start' }}>
+            <h2>Your data</h2>
+            <p className="small-text"><a href="/api/account/export" download>Download everything we keep about you</a></p>
+            <details>
+              <summary>Delete my account</summary>
+              <form className="form" style={{ marginTop: 16 }} onSubmit={(e) => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.currentTarget)); run(() => api('/account/delete', { body: f })).then((ok) => ok && bag.setMe(null)); }}>
+                <p className="small-text">This removes your account, addresses, saved designs and wishlist for good. We keep your orders and invoices, because the tax law asks for it.</p>
+                <Field label="Your password" name="password" type="password" autoComplete="current-password" error={errors.password} required />
+                <button className="btn line">Delete my account</button>
+              </form>
+            </details>
           </section>
           {told ? <p role="status" className={`note ${Object.keys(errors).length ? 'bad' : ''}`}>{told}</p> : null}
         </div>

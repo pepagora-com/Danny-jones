@@ -7,31 +7,26 @@ import Picture from './Picture';
 import Stars from './Stars';
 import Totals from './Totals';
 import { payOnline } from './pay';
+import { takeKey } from './useLinkKey';
 import { api } from '@/lib/client';
 import { day, money, time } from '@/lib/format';
 
 export default function OrderView({ number, options, settings, words }) {
   const [order, setOrder] = useState(null);
   const [error, setError] = useState('');
-  const [key, setKey] = useState('');
   const [fresh, setFresh] = useState(false);
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState('');
   const [form, setForm] = useState({});
   const [told, setTold] = useState('');
 
-  const load = useCallback(async (k) => setOrder((await api(`/orders/${number}${k ? `?key=${k}` : ''}`)).order), [number]);
+  const load = useCallback(async () => setOrder((await api(`/orders/${number}`)).order), [number]);
   useEffect(() => {
-    const q = new URLSearchParams(location.search);
-    let k = q.get('key') || '';
-    try {
-      if (k) sessionStorage.setItem(`dj.order.${number}`, k);
-      else k = sessionStorage.getItem(`dj.order.${number}`) || '';
-    } catch { /* private mode */ }
-    setKey(k);
-    setFresh(q.has('new'));
-    load(k).catch((e) => setError(e.message));
-    const again = () => document.visibilityState === 'visible' && load(k).catch(() => {});
+    setFresh(new URLSearchParams(location.search).has('new'));
+    // The link from an email carries a key: trade it for a cookie
+    const key = takeKey();
+    (key ? api(`/orders/${number}/open`, { body: { key } }).catch(() => {}) : Promise.resolve()).then(load).catch((e) => setError(e.message));
+    const again = () => document.visibilityState === 'visible' && load().catch(() => {});
     document.addEventListener('visibilitychange', again);
     return () => document.removeEventListener('visibilitychange', again);
   }, [number, load]);
@@ -39,7 +34,6 @@ export default function OrderView({ number, options, settings, words }) {
   if (error) return <div className="wrap page empty"><h1>We cannot open this order</h1><p>Use the link from our email, sign in, or look it up with your order number and mobile number.</p><Link className="btn" href="/track">Look up an order</Link></div>;
   if (!order) return <div className="wrap page"><h1>Order {number}</h1><p role="status">Loading</p></div>;
 
-  const q = key ? `?key=${key}` : '';
   const act = async (fn, after) => {
     setBusy(true);
     setTold('');
@@ -49,12 +43,19 @@ export default function OrderView({ number, options, settings, words }) {
       after?.(r);
     } catch (e) {
       setTold(e.message);
-      load(key).catch(() => {});
+      load().catch(() => {});
     }
     setBusy(false);
   };
-  const pay = () => act(async () => { const o = await payOnline(number, key); return o ? { order: o } : null; }, (r) => r && setFresh(true));
-  const testPay = () => act(() => api(`/orders/${number}/test-payment${q}`, { method: 'POST' }), () => setFresh(true));
+  const pay = () => act(async () => { const o = await payOnline(number); return o ? { order: o } : null; }, (r) => r && setFresh(true));
+  const testPay = () => act(() => api(`/orders/${number}/test-payment`, { method: 'POST' }), () => setFresh(true));
+  /** Changes need a code from the email, unless the order was placed in this browser or by this account. */
+  const sendCode = () => act(() => api(`/orders/${number}/code`, { method: 'POST' }), () => setForm((f) => ({ ...f, codeSent: true })));
+  const open = (name, start) => {
+    setTold('');
+    setForm(start);
+    setDialog(order.access >= 3 ? name : 'code');
+  };
   const closed = ['Cancelled', 'Refunded'].includes(order.statusName);
   const online = options.payments.some((p) => p.id === 'razorpay');
   const test = options.payments.some((p) => p.id === 'test');
@@ -64,7 +65,7 @@ export default function OrderView({ number, options, settings, words }) {
       {fresh ? <p className="lead" style={{ margin: '-16px 0 28px' }}>{words?.done?.text} Your order number is <b>{order.number}</b>.</p> : null}
       {order.payment.canPay ? (
         <div className="note row" style={{ marginBottom: 28 }}>
-          <span>This order is waiting for your payment of {money(order.totals.total)}. We keep it for one day.</span>
+          <span>This order is waiting for your payment of {money(order.totals.total)}. We keep it for half an hour.</span>
           <span style={{ display: 'flex', gap: 8 }}>
             {online ? <button type="button" className="btn small" onClick={pay} disabled={busy}>Pay now</button> : null}
             {test ? <button type="button" className="btn small line" onClick={testPay} disabled={busy}>Test payment</button> : null}
@@ -104,18 +105,29 @@ export default function OrderView({ number, options, settings, words }) {
         <aside className="sum">
           <h2>Summary</h2>
           <Totals totals={order.totals} coupon={order.coupon} delivery={order.delivery} />
-          <div className="small-text"><b>Delivery to</b><p>{order.shipTo.name}<br />{order.shipTo.line1}{order.shipTo.line2 ? <><br />{order.shipTo.line2}</> : null}<br />{order.shipTo.city} {order.shipTo.pin}, {order.shipTo.state}</p></div>
+          {order.shipTo ? <div className="small-text"><b>Delivery to</b><p>{order.shipTo.name}<br />{order.shipTo.line1}{order.shipTo.line2 ? <><br />{order.shipTo.line2}</> : null}<br />{order.shipTo.city} {order.shipTo.pin}, {order.shipTo.state}</p></div> : <button type="button" className="link small-text" onClick={() => open('code', {})}>Show the address, pay or change the order</button>}
           <div className="small-text"><b>Payment</b><p>{{ razorpay: 'Paid online', cod: 'Cash on delivery', test: 'Test payment', manual: 'Bank or UPI transfer' }[order.payment.method]}, {{ pending: order.payment.method === 'cod' ? 'due on delivery' : 'waiting', paid: 'received', 'partly-refunded': 'partly paid back', refunded: 'paid back', failed: 'failed' }[order.payment.status]}</p></div>
-          {order.canReview && settings.returns?.on ? <button type="button" className="btn line wide" onClick={() => { setForm({ kind: 'return', reason: '' }); setDialog('return'); }}>Ask for a return</button> : null}
-          {order.canCancel ? <button type="button" className="link small-text" onClick={() => { setForm({}); setDialog('cancel'); }}>Cancel this order</button> : null}
+          {order.canReview && settings.returns?.on ? <button type="button" className="btn line wide" onClick={() => open('return', { kind: 'return', reason: '' })}>Ask for a return</button> : null}
+          {order.canCancel ? <button type="button" className="link small-text" onClick={() => open('cancel', {})}>Cancel this order</button> : null}
           <div className="small-text"><b>{words?.help?.title}</b><p>{words?.help?.text} <a href={`tel:${settings.seller.phone?.replace(/\s/g, '')}`}>{settings.seller.phone}</a></p></div>
         </aside>
       </div>
 
+      <Dialog title="Is it you?" open={dialog === 'code'} onClose={() => setDialog('')}>
+        <p>To protect your order we send a code to the email address it was placed with.</p>
+        {form.codeSent ? (
+          <form className="form" onSubmit={(e) => { e.preventDefault(); act(() => api(`/orders/${number}/confirm`, { body: { code: form.code || '' } }), () => setDialog('')); }}>
+            <Field label="Code from the email" value={form.code || ''} onChange={(e) => setForm({ ...form, code: e.target.value.replace(/\D/g, '') })} inputMode="numeric" autoComplete="one-time-code" maxLength={6} hint="It works for 15 minutes" />
+            <button className="btn" disabled={busy || form.code?.length !== 6}>Go on</button>
+            <button type="button" className="link small-text" disabled={busy} onClick={sendCode}>Send a new code</button>
+          </form>
+        ) : <button type="button" className="btn" disabled={busy} onClick={sendCode}>Send me the code</button>}
+        {told ? <p className="err" role="alert">{told}</p> : null}
+      </Dialog>
       <Dialog title="Cancel this order" open={dialog === 'cancel'} onClose={() => setDialog('')}>
         <p>{order.payment.status === 'paid' ? 'We stop the order and pay your money back.' : 'We stop the order.'} This cannot be undone.</p>
         <Field label="Why, if you want to tell us" as="textarea" value={form.reason || ''} onChange={(e) => setForm({ reason: e.target.value })} maxLength={300} />
-        <button type="button" className="btn" disabled={busy} onClick={() => act(() => api(`/orders/${number}/cancel${q}`, { body: { reason: form.reason || '' } }), () => setDialog(''))}>Cancel the order</button>
+        <button type="button" className="btn" disabled={busy} onClick={() => act(() => api(`/orders/${number}/cancel`, { body: { reason: form.reason || '' } }), () => setDialog(''))}>Cancel the order</button>
         {told ? <p className="err">{told}</p> : null}
       </Dialog>
       <Dialog title="Ask for a return" open={dialog === 'return'} onClose={() => setDialog('')}>
@@ -123,7 +135,7 @@ export default function OrderView({ number, options, settings, words }) {
         <Field label="What would you like?" as="select" value={form.kind || 'return'} onChange={(e) => setForm({ ...form, kind: e.target.value })}><option value="return">Give it back</option><option value="exchange">Another size or a new pair</option><option value="repair">A repair</option></Field>
         <Field label="Reason" as="select" value={form.reason || ''} onChange={(e) => setForm({ ...form, reason: e.target.value })}><option value="">Choose</option>{options.returnReasons.map((r) => <option key={r}>{r}</option>)}</Field>
         <Field label="Tell us more" as="textarea" value={form.text || ''} onChange={(e) => setForm({ ...form, text: e.target.value })} maxLength={1000} />
-        <button type="button" className="btn" disabled={busy || !form.reason} onClick={() => act(() => api(`/orders/${number}/returns${q}`, { body: form }), () => setDialog(''))}>Send the request</button>
+        <button type="button" className="btn" disabled={busy || !form.reason} onClick={() => act(() => api(`/orders/${number}/returns`, { body: form }), () => setDialog(''))}>Send the request</button>
         {told ? <p className="err">{told}</p> : null}
       </Dialog>
       <Dialog title="Write a review" open={dialog === 'review'} onClose={() => { setDialog(''); setTold(''); }}>

@@ -66,7 +66,11 @@ export default function BagView({ slugs }) {
           </form>
           {quote?.coupon ? <p className={quote.coupon.error ? 'err' : 'small-text'} role="status">{quote.coupon.error || `${quote.coupon.code}: ${quote.coupon.text}`}</p> : null}
           {error ? <p className="err" role="alert">{error}</p> : null}
-          {blocked ? <button type="button" className="btn wide" disabled>Go to checkout</button> : <Link className="btn wide" href="/checkout">Go to checkout</Link>}
+          {blocked ? <button type="button" className="btn wide" disabled>Go to checkout</button> : (
+            // A full page load, so the checkout gets its own security rules
+            // eslint-disable-next-line @next/next/no-html-link-for-pages
+            <a className="btn wide" href="/checkout">Go to checkout</a>
+          )}
         </aside>
       </div>
     </div>

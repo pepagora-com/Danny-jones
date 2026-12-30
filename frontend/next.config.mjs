@@ -1,24 +1,6 @@
-const api = process.env.API_URL || 'http://127.0.0.1:4000';
-const production = process.env.NODE_ENV === 'production';
+import { csp, PRIVATE } from './lib/csp.mjs';
 
-/*
- * Inline scripts are needed by Next.js itself, so 'unsafe-inline' stays for them.
- * Razorpay and Google Tag Manager are the only outside hosts.
- */
-const csp = [
-  "default-src 'self'",
-  `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' ${production ? '' : "'unsafe-eval'"} https://checkout.razorpay.com https://www.googletagmanager.com`,
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https://*.razorpay.com https://www.googletagmanager.com https://*.google-analytics.com",
-  "font-src 'self' data:",
-  `connect-src 'self' data: blob:${production ? '' : ' ws:'} https://*.razorpay.com https://lumberjack.razorpay.com https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com`,
-  'frame-src https://api.razorpay.com https://checkout.razorpay.com https://www.googletagmanager.com',
-  "worker-src 'self' blob:",
-  "object-src 'none'",
-  "base-uri 'self'",
-  "form-action 'self' https://api.razorpay.com",
-  "frame-ancestors 'none'",
-].join('; ');
+const api = process.env.API_URL || 'http://127.0.0.1:4000';
 
 export default {
   poweredByHeader: false,
@@ -39,10 +21,11 @@ export default {
   },
   async headers() {
     return [
+      // proxy.js sets a stricter one on the private pages
+      { source: `/:path((?!(?:${PRIVATE.join('|')})(?:/|$)).*)`, headers: [{ key: 'Content-Security-Policy', value: csp() }] },
       {
         source: '/:path*',
         headers: [
-          { key: 'Content-Security-Policy', value: csp },
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           ...(process.env.SITE_URL?.startsWith('https://') ? [{ key: 'Strict-Transport-Security', value: 'max-age=31536000' }] : []),
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },

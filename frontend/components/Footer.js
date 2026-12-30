@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { ConsentLink } from './Analytics';
 import Newsletter from './Newsletter';
 
 export default function Footer({ site }) {
@@ -34,8 +35,10 @@ export default function Footer({ site }) {
         </nav>
         <nav aria-label="Help">
           <h2>Help</h2>
-          <Link href="/track" prefetch={false}>Track an order</Link>
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+          <a href="/track">Track an order</a>
           {site.footerPages.map((p) => <Link key={p.slug} href={`/${p.slug}`} prefetch={false}>{p.title}</Link>)}
+          {site.settings.seo?.gtmId || site.settings.seo?.gaId ? <ConsentLink /> : null}
         </nav>
         <div className="foot-links">
           <h2>Contact</h2>

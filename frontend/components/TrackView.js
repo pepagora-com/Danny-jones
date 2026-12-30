@@ -16,7 +16,7 @@ export default function TrackView() {
         setBusy(true);
         try {
           const r = await api('/orders/track', { body: f });
-          router.push(`/order/${r.number}?key=${r.key}`);
+          router.push(`/order/${r.number}`);
         } catch (x) {
           setError(x.message);
           setBusy(false);

@@ -12,14 +12,13 @@ const loadRazorpay = () =>
   }));
 
 /** Open Razorpay for an order. Resolves when the payment is verified, or with null when the window was closed. */
-export async function payOnline(number, key) {
-  const q = key ? `?key=${key}` : '';
-  const [o] = await Promise.all([api(`/orders/${number}/pay${q}`, { method: 'POST' }), loadRazorpay()]);
+export async function payOnline(number) {
+  const [o] = await Promise.all([api(`/orders/${number}/pay`, { method: 'POST' }), loadRazorpay()]);
   return new Promise((ok, no) => {
     const window_ = new window.Razorpay({
       key: o.keyId, order_id: o.gatewayOrderId, amount: o.amount, currency: o.currency, name: 'Danny & Jones', description: `Order ${number}`, image: '/icon-192.png',
       prefill: { name: o.customer.name, email: o.customer.email, contact: `+91${o.customer.phone}` }, theme: { color: '#171717' },
-      handler: (r) => api(`/orders/${number}/verify${q}`, { body: { paymentId: r.razorpay_payment_id, signature: r.razorpay_signature } }).then((x) => ok(x.order), no),
+      handler: (r) => api(`/orders/${number}/verify`, { body: { paymentId: r.razorpay_payment_id, signature: r.razorpay_signature } }).then((x) => ok(x.order), no),
       modal: { ondismiss: () => ok(null) },
     });
     window_.open();

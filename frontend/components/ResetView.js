@@ -3,9 +3,11 @@ import Link from 'next/link';
 import { useState } from 'react';
 import Field from './Field';
 import { useBag } from './Bag';
+import useLinkKey from './useLinkKey';
 import { api } from '@/lib/client';
 export default function ResetView() {
   const bag = useBag();
+  const key = useLinkKey();
   const [state, set] = useState({});
   return (
     <div className="wrap page">
@@ -15,12 +17,11 @@ export default function ResetView() {
           e.preventDefault();
           const password = new FormData(e.currentTarget).get('password');
           try {
-            const r = await api('/account/reset', { body: { key: new URLSearchParams(location.search).get('key') || '', password } });
-            history.replaceState(null, '', '/account/reset');
+            const r = await api('/account/reset', { body: { key: key.current, password } });
             bag.setMe(r.me);
             set({ done: true });
           } catch (x) {
-            set({ error: x.fields.password || x.message });
+            set({ error: x.fields.password || (x.fields.key ? 'Open this page with the link in our email.' : x.message) });
           }
         }}>
           <Field label="New password" name="password" type="password" autoComplete="new-password" hint="8 characters or more" error={state.error} required />

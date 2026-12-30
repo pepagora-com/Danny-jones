@@ -6,7 +6,7 @@ import { AdminContext, Wait } from './ui';
 import { api } from '@/lib/client';
 
 const MENU = [
-  ['', [['/admin', 'Overview'], ['/admin/orders', 'Orders'], ['/admin/production', 'Production'], ['/admin/returns', 'Returns', 'return']]],
+  ['', [['/admin', 'Overview'], ['/admin/orders', 'Orders', 'orders'], ['/admin/production', 'Production', 'orders'], ['/admin/returns', 'Returns', 'return']]],
   ['Catalogue', [['/admin/products', 'Products', 'shoes stock content'], ['/admin/stock', 'Stock', 'stock shoes'], ['/admin/categories', 'Categories', 'shoes'], ['/admin/prices', 'Materials and extras', 'shoes'], ['/admin/coupons', 'Coupons', 'shoes']]],
   ['Customers', [['/admin/customers', 'Customers', 'people'], ['/admin/reviews', 'Reviews', 'people'], ['/admin/messages', 'Messages', 'msg']]],
   ['Website', [['/admin/texts', 'Texts', 'content'], ['/admin/pages', 'Pages', 'content'], ['/admin/featured', 'Featured designs', 'content'], ['/admin/templates', 'Email texts', 'content']]],
@@ -26,7 +26,8 @@ export default function Shell({ children }) {
     api('/admin/me').then(setWho).catch((e) => (e.status === 401 ? router.replace(`/admin/login?next=${encodeURIComponent(location.pathname)}`) : setError(e.message)));
   }, [router]);
   useEffect(() => { setOpen(false); }, [path]);
-  useEffect(() => { if (who?.me.mustChange && path !== '/admin/password') router.replace('/admin/password'); }, [who, path, router]);
+  const must = who?.me.mustChange ? '/admin/password' : who?.me.needTwoStep ? '/admin/two-step' : '';
+  useEffect(() => { if (must && path !== must) router.replace(must); }, [must, path, router]);
 
   const say = useCallback((text, bad) => {
     setToast({ text, bad });
@@ -54,7 +55,7 @@ export default function Shell({ children }) {
       },
     [who, say, router],
   );
-  if (!value) return <div className="login"><Wait error={error} /></div>;
+  if (!value || (must && path !== must)) return <div className="login"><Wait error={error} /></div>;
   const on = (href) => (href === '/admin' ? path === href : path.startsWith(href));
   return (
     <AdminContext value={value}>
@@ -72,6 +73,7 @@ export default function Shell({ children }) {
           <div className="a-me">
             <span>{who.me.name}<br /><small className="hint">{who.me.roleName}</small></span>
             <Link href="/admin/password">Change password</Link>
+            <Link href="/admin/two-step">Authenticator app</Link>
             <a href="/" target="_blank" rel="noreferrer">See the shop</a>
             <button type="button" className="link" onClick={() => api('/admin/logout', { method: 'POST' }).finally(() => router.replace('/admin/login'))}>Sign out</button>
           </div>

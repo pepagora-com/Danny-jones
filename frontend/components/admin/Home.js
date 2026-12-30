@@ -8,7 +8,8 @@ export default function Home() {
   const { data, error } = useLoad('/reports/home');
   const health = useLoad(can('admin') ? '/health' : '');
   if (!data) return <Wait error={error} />;
-  const n = (s) => data.counts[s] || 0;
+  const orders = !!data.counts;
+  const n = (s) => data.counts?.[s] || 0;
   const making = ['approved', 'queued', 'making', 'quality', 'packing'].reduce((t, s) => t + n(s), 0);
   const top = Math.max(1, ...(data.days || []).map((d) => d.total));
   const open = health.data?.checks.filter((c) => !c.ok) || [];
@@ -22,16 +23,19 @@ export default function Home() {
       <Head title={`Hello ${me.name.split(' ')[0]}`} />
       <div className="stack">
         <div className="tiles">
+          {orders ? <>
           <Link className="tile-n" href="/admin/orders?status=received"><strong>{n('received')}</strong><span>New orders</span></Link>
           <Link className="tile-n" href="/admin/orders?status=paid"><strong>{n('paid')}</strong><span>Designs to approve</span></Link>
           <Link className="tile-n" href="/admin/production"><strong>{making}</strong><span>In production</span></Link>
           <Link className="tile-n" href="/admin/orders?status=ready"><strong>{n('ready')}</strong><span>Ready to send</span></Link>
           <Link className="tile-n" href="/admin/orders?status=shipped"><strong>{n('shipped')}</strong><span>On the way</span></Link>
+          </> : null}
+          {data.refunds ? <Link className="tile-n" href="/admin/orders?refunds=waiting"><strong>{data.refunds}</strong><span>Refunds to agree to</span></Link> : null}
           {can('return') ? <Link className="tile-n" href="/admin/returns"><strong>{data.returns}</strong><span>Open returns</span></Link> : null}
           {can('people') ? <Link className="tile-n" href="/admin/reviews"><strong>{data.waitingReviews}</strong><span>Reviews to read</span></Link> : null}
           {can('stock shoes') ? <Link className="tile-n" href="/admin/stock"><strong>{data.low}</strong><span>Low on the shelf</span></Link> : null}
         </div>
-        <div className={data.days ? 'split' : ''}>
+        {orders ? <div className={data.days ? 'split' : ''}>
           <section className="panel flush">
             <div style={{ padding: '16px 20px' }}><h2>{data.lateCount ? `${plural(data.lateCount, 'order is', 'orders are')} late` : 'Nothing is late'}</h2></div>
             {data.late.length ? (
@@ -47,7 +51,7 @@ export default function Home() {
               <div className="row small-text"><span>{day(days[0].date)}</span><span>Today</span></div>
             </section>
           ) : null}
-        </div>
+        </div> : null}
         {open.length ? (
           <section className="panel">
             <h2>Before the shop goes live</h2>
