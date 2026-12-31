@@ -19,7 +19,7 @@ export default function HomeHero({ text, product, shopHref, readyHref }) {
         </div>
       </div>
       <div className="hero-shoe">
-        <Image key={on.image} src={text.img || on.image} alt={`${product.name}, ${on.name}`} width={1200} height={900} sizes="(max-width: 960px) 100vw, 940px" {...(on === looks[0] ? { preload: true, fetchPriority: 'high' } : {})} />
+        <Image key={on.image} src={text.img || on.image} alt={(text.img && text.imgAlt) || on.alt || `${product.name}, ${on.name}`} width={1200} height={900} sizes="(max-width: 960px) 100vw, 940px" {...(on === looks[0] ? { preload: true, fetchPriority: 'high' } : {})} />
         {text.img ? null : (
           <>
             <div className="dots" role="group" aria-label="Colours">

@@ -89,6 +89,11 @@ a.tile-n:hover { border-color: var(--ink); }
 .stock-grid input.changed { border-color: var(--ink); background: #fffbe9; }
 .pics { display: flex; flex-wrap: wrap; gap: 12px; }
 .pics figure { width: 132px; display: grid; gap: 6px; }
+.shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 20px 16px; }
+.shots figure { display: grid; gap: 8px; align-content: start; min-width: 0; }
+.shots b { overflow-wrap: anywhere; }
+.lib-name { width: 100%; min-height: 36px; border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 8px; }
+.t select { min-height: 36px; border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 8px; background: #fff; }
 .login { min-height: 100dvh; display: grid; place-content: center; padding: 24px; }
 .login .panel { width: min(400px, calc(100vw - 32px)); padding: 32px; }
 @media (max-width: 1180px) { .split { grid-template-columns: 1fr; } }

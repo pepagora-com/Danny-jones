@@ -50,7 +50,7 @@ const product = new Schema(
     model: String,
     engine: { type: Mixed, default: {} },
     limits: { type: Mixed, default: {} },
-    looks: [{ _id: false, name: String, plain: Boolean, image: String, active: { type: Boolean, default: true }, data: Mixed }],
+    looks: [{ _id: false, name: String, plain: Boolean, image: String, alt: String, active: { type: Boolean, default: true }, data: Mixed }],
     bestSeller: { type: Boolean, default: false, index: true },
     fresh: { type: Boolean, default: false, index: true },
     order: { type: Number, default: 100 },
@@ -85,6 +85,26 @@ const material = new Schema(
     grains: [{ _id: false, key: String, name: String, charge: { type: Number, default: 0, min: 0 } }],
     active: { type: Boolean, default: true },
     order: Number,
+    /** A material of the shop itself: a repeating picture on top of a base material */
+    own: { type: Boolean, default: false },
+    base: String,
+    texture: String,
+    scale: { type: Number, min: 0.1, max: 2 },
+    /** Taken out of the shop, kept for the orders that use it */
+    removed: { type: Boolean, default: false },
+  },
+  opts,
+);
+
+/** Uploads of the shop: patterns for the 3D designer, and pictures kept ready for the website. */
+const picture = new Schema(
+  {
+    kind: { type: String, enum: ['texture', 'library'], required: true, index: true },
+    name: { type: String, required: true, trim: true, maxlength: 60 },
+    url: { type: String, required: true },
+    width: Number,
+    height: Number,
+    removed: { type: Boolean, default: false },
   },
   opts,
 );
@@ -107,6 +127,7 @@ const featured = new Schema(
     design: Mixed,
     tags: [String],
     image: String,
+    alt: String,
     order: Number,
     active: { type: Boolean, default: true },
   },
@@ -376,6 +397,7 @@ export const Product = model('Product', product);
 export const Category = model('Category', category);
 export const Material = model('Material', material);
 export const Palette = model('Palette', palette);
+export const Picture = model('Picture', picture);
 export const Featured = model('Featured', featured);
 export const Stock = model('Stock', stock);
 export const Page = model('Page', pageSchema);

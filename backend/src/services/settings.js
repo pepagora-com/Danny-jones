@@ -1,4 +1,4 @@
-import { Setting, Material, Palette } from '../models/index.js';
+import { Setting, Material, Palette, Picture } from '../models/index.js';
 import { configure } from '../engine/design-engine.js';
 
 /**
@@ -10,14 +10,15 @@ let until = 0;
 
 export async function shop() {
   if (cache && Date.now() < until) return cache;
-  const [rows, materials, palettes] = await Promise.all([
+  const [rows, materials, palettes, pictures] = await Promise.all([
     Setting.find().lean(),
     Material.find().sort('order').lean(),
     Palette.find().sort('order').lean(),
+    Picture.find({ kind: 'texture' }).sort('createdAt').lean(),
   ]);
   const settings = Object.fromEntries(rows.map((r) => [r._id, r.value]));
-  cache = { settings, materials: engineMaterials(materials), materialRows: materials, palettes };
-  configure({ materials: cache.materials, charges: settings.charges });
+  cache = { settings, materials: engineMaterials(materials), materialRows: materials, palettes, textures: engineTextures(pictures) };
+  configure({ materials: cache.materials, charges: settings.charges, textures: cache.textures });
   until = Date.now() + 10_000;
   return cache;
 }
@@ -35,10 +36,13 @@ export const engineMaterials = (rows) =>
         s: m.note,
         up: m.charge,
         ...(m.grains?.length ? { g: m.grains.map((g) => [g.key, g.name, g.charge]) } : {}),
-        ...(m.active ? {} : { off: true }),
+        ...(m.own ? { own: true, base: m.base, tex: m.texture, sc: m.scale } : {}),
+        ...(m.active && !m.removed ? {} : { off: true }),
       },
     ]),
   );
+/** Removed ones stay known, so orders that use them can still be read. */
+export const engineTextures = (rows) => rows.map((p) => ({ name: p.name, src: p.url, ...(p.removed ? { off: true } : {}) }));
 
 /** What the website may know. Never add keys or secrets here. */
 export function publicSettings(s) {

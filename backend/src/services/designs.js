@@ -1,6 +1,6 @@
 import {
   useProduct, newDesign, partsOf, colourable, fits, buildOpts, PATTERNS, FONTS, PLACES, tidy, price, isStandard,
-  placeText, toneOf, buildName, spec, slotsOf, MATERIALS,
+  placeText, toneOf, buildName, spec, slotsOf, MATERIALS, textureOf,
 } from '../engine/design-engine.js';
 import { bad } from '../lib/errors.js';
 
@@ -15,7 +15,8 @@ const isObject = (v) => v && typeof v === 'object' && !Array.isArray(v);
 function cleanPattern(pt) {
   if (!isObject(pt) || pt.id === 'none') return undefined;
   if (pt.id !== 'art' && !patterns.has(pt.id)) return undefined;
-  if (pt.id === 'art' && !ART.test(pt.src)) return undefined;
+  const texture = textureOf(pt);
+  if (pt.id === 'art' && !(texture ? !texture.off : ART.test(pt.src))) return undefined;
   return only({
     id: pt.id,
     src: pt.id === 'art' ? pt.src : undefined,

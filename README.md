@@ -80,7 +80,7 @@ Staff roles: Super admin, Operations, Orders, Production, Catalogue, Shipping, S
 
 - **Prices**: the browser sends the design, never a price. `backend/src/services/designs.js` rebuilds it from known values and `pricing.js` prices it.
 - **Design engine**: `backend/src/engine/design-engine.js` holds the rules of the designer. After a change run `npm run sync:engine` in `frontend/`, so that both sides stay the same.
-- **3D**: `frontend/public/engine/` has the viewer (`dj3d.js`, three.js inside), one mesh per shoe and the material pictures. It loads only when somebody opens the 3D view. A really new shape of shoe needs a new mesh; a new product on an existing shape is made in the admin with "Add a product".
+- **3D**: `frontend/public/engine/` has the viewer (`dj3d.js`, three.js inside), one mesh per shoe and the material pictures. It loads only when somebody opens the 3D view. A really new shape of shoe needs a new mesh; a new product on an existing shape is made in the admin with "Add a product", and a new shape is uploaded there with "Add a shoe from a 3D file" (GLB or glTF, up to 40 MB). The server keeps only the shape of an uploaded file.
 - **Search engines**: ready made HTML for every page, one address per page, product, breadcrumb, shop and question data, `/sitemap.xml` with pictures, `/robots.txt`, and a product feed for Google Merchant Center at `/feeds/google.xml`. Bag, checkout, account, orders, studio and admin are kept out of the index.
 
 ## After going live

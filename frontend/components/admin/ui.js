@@ -49,12 +49,16 @@ export const Pager = ({ data, onPage }) =>
     </div>
   ) : null;
 
-/** Send a picture to the shop's folder and get its address. */
-export async function uploadPicture(file) {
+const send = (path, file) => {
   const body = new FormData();
   body.append('file', file);
-  return (await api('/admin/pictures', { body })).url;
-}
+  return api(path, { body });
+};
+/** Send a picture to the shop's folder: { url, width, height }. */
+export const sendPicture = (file) => send('/admin/pictures', file);
+export const uploadPicture = async (file) => (await sendPicture(file)).url;
+/** Send a 3D file: { url, triangles, meshes, size }. */
+export const sendModel = (file) => send('/admin/models', file);
 export function PictureInput({ onDone, label = 'Add a picture' }) {
   const { say } = useAdmin();
   const [busy, setBusy] = useState(false);

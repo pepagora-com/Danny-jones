@@ -2,14 +2,18 @@ import { Router } from 'express';
 import { z } from 'zod';
 import mongoose from 'mongoose';
 import { Category, Coupon, Customer, Featured, Material, MessageTemplate, Order, Page, Palette, Product, Review, Setting, Stock, Subscriber } from '../../models/index.js';
+import { PARTS, SOLE } from '../../engine/design-engine.js';
+import { SHOE_SIZES } from '../../lib/constants.js';
 import { need } from '../../middleware/auth.js';
 import { bad, conflict, missing, parse } from '../../lib/errors.js';
-import { csvCell, escapeRegex, keyed, page, slugify, text } from '../../lib/util.js';
+import { csvCell, escapeRegex, keyed, page, slugify, text, token } from '../../lib/util.js';
 import { forgetShop, shop } from '../../services/settings.js';
 import { lookDesign, priceDesign, cleanDesign } from '../../services/designs.js';
 import { receive, savePicture } from '../../services/uploads.js';
 import { record, refreshSite } from '../../services/site.js';
 import { erasePerson, exportPerson } from '../../services/privacy.js';
+import { checkOwnMaterial, CONTENT_PICTURES, keepFirst, PICTURE_URL } from './media.js';
+import { MAX_MESHES, MODEL_URL, modelExists } from '../../services/model3d.js';
 import { REFUND_LIMIT } from './orders.js';
 
 const r = Router();
@@ -75,7 +79,16 @@ r.delete('/categories/:id', need('shoes'), async (req, res) => {
   await refreshSite(['catalog', 'site']);
   res.json({ ok: true });
 });
-crud('/materials', Material, { right: 'shoes', tag: 'catalog', name: 'Material', noCreate: true, noDelete: true, prepare: (b, row) => { b.key = row.key; } });
+crud('/materials', Material, {
+  right: 'shoes', tag: 'catalog', name: 'Material', noCreate: true, noDelete: true, find: { removed: { $ne: true } },
+  prepare: (b, row) => {
+    // The shop's own materials are made and removed in media.js
+    for (const k of ['own', 'texture', 'removed']) delete b[k];
+    if (row.own) checkOwnMaterial(b);
+    else for (const k of ['base', 'scale']) delete b[k];
+    b.key = row.key;
+  },
+});
 crud('/palettes', Palette, { right: 'shoes', tag: 'catalog', name: 'Colour set' });
 crud('/coupons', Coupon, {
   right: 'shoes', name: 'Coupon', key: 'code', sort: '-createdAt',
@@ -118,6 +131,7 @@ crud('/featured', Featured, {
       const d = cleanDesign(p, { ...b.design, look: b.look ?? row.look });
       b.design = { parts: d.parts, build: d.build, patina: d.patina };
     }
+    if (b.image !== undefined && !row.isNew) await keepFirst(`featured:${row.key}`, row.image, b.image);
   },
 });
 
@@ -158,6 +172,26 @@ const productSchema = z.object({
   bestSeller: z.boolean().default(false), fresh: z.boolean().default(false), active: z.boolean().default(true), order: z.number().default(100), seo: seoSchema.default({}),
 });
 
+/** Which mesh of an uploaded 3D file is which part of the shoe, and in which colour it starts. */
+const fileSchema = z.object({
+  url: z.string().regex(MODEL_URL, 'Upload the 3D file first'),
+  turn: z.array(z.number().min(-360).max(360)).length(3).default([0, 0, 0]),
+  map: z.array(z.tuple([z.string().min(1).max(150), z.string().max(40).refine((p) => p === '' || Object.hasOwn(PARTS, p), 'Unknown part')])).min(1).max(MAX_MESHES)
+    .refine((m) => m.some((x) => x[1]), 'Match at least one piece to a part of the shoe'),
+  cols: z.record(z.string(), z.string().regex(/^#[0-9a-f]{6}$/i)).default({}),
+  fam: z.enum(['dress', 'sneaker']),
+});
+async function engineOf(given, old = {}) {
+  const { url, turn, map, cols, fam } = parse(fileSchema, given);
+  if (!(await modelExists(url))) throw bad('The 3D file is no longer here. Upload it again.');
+  const parts = new Set(map.map((x) => x[1]).filter(Boolean));
+  return {
+    ...old, fam, labels: old.labels || {}, file: { url, turn, map },
+    cols: Object.fromEntries(Object.entries(cols).filter(([k]) => parts.has(k))),
+    build: SOLE.some((p) => parts.has(p)) ? ['tone'] : [],
+  };
+}
+
 async function checked(body, row) {
   const d = parse(productSchema, body);
   d.slug = slugify(d.slug || d.name);
@@ -176,6 +210,11 @@ r.post('/products', need('shoes'), async (req, res) => {
     const base = await Product.findById(id(req.body.copyOf)).lean();
     if (!base || base.kind !== 'custom') throw bad('Choose the shoe to copy.');
     from = { kind: 'custom', model: base.model, engine: base.engine, limits: base.limits, looks: base.looks };
+  } else if (req.body.model3d) {
+    const engine = await engineOf(req.body.model3d);
+    const image = PICTURE_URL.test(req.body.model3d.image) ? req.body.model3d.image : '';
+    from = { kind: 'custom', model: `own-${token(6)}`, engine, limits: {}, looks: [{ name: 'Standard', plain: false, image, active: true, data: { n: 'Standard', r: {} } }] };
+    if (!d.sizes.length) d.sizes = (await Product.findOne({ kind: 'custom', type: d.type }).select('sizes').lean())?.sizes || SHOE_SIZES.map((s) => s[0]);
   } else from = { kind: 'standard' };
   const p = await Product.create({ ...d, ...from });
   record(req, 'Added product', p.name);
@@ -188,6 +227,7 @@ r.put('/products/:id', need('shoes'), async (req, res) => {
   const { looks, ...d } = await checked(req.body, p);
   const before = { price: p.price, active: p.active };
   if (looks && looks.length === p.looks.length) {
+    for (const [i, l] of p.looks.entries()) await keepFirst(`look:${p.id}:${i}`, l.image, looks[i].image);
     // Names, pictures and visibility only: designs and orders refer to looks by position
     p.looks = p.looks.map((l, i) => ({ ...l.toObject(), name: looks[i].name, image: looks[i].image, active: looks[i].active, data: { ...l.data, n: looks[i].name } }));
     if (!p.looks.some((l) => l.active)) throw bad('Keep at least one look visible.');
@@ -197,6 +237,16 @@ r.put('/products/:id', need('shoes'), async (req, res) => {
   await p.save();
   record(req, 'Changed product', p.name, before.price !== p.price ? { price: [before.price, p.price] } : undefined);
   await refreshSite(['catalog', 'site']);
+  res.json({ ok: true });
+});
+r.put('/products/:id/model', need('shoes'), async (req, res) => {
+  const p = await Product.findById(id(req.params.id));
+  if (!p) throw missing('This product');
+  if (!p.engine?.file) throw bad('This product uses a 3D model that belongs to the shop. Add a shoe from a 3D file instead.');
+  p.engine = await engineOf(req.body, p.engine);
+  await p.save();
+  record(req, 'Changed 3D model', p.name);
+  await refreshSite('catalog');
   res.json({ ok: true });
 });
 r.delete('/products/:id', need('shoes'), async (req, res) => {
@@ -287,6 +337,8 @@ r.put('/charges', need('shoes'), async (req, res) => {
 r.get('/content', need('content'), async (req, res) => res.json({ content: (await shop()).settings.content }));
 r.put('/content', need('content'), async (req, res) => {
   const value = parse(z.record(z.string().max(30), z.record(z.string().max(30), z.record(z.string().max(30), z.string().max(3000)))), req.body.content);
+  const { settings } = await shop();
+  for (const [page, section, key] of CONTENT_PICTURES) await keepFirst(`content:${page}:${section}:${key}`, settings.content?.[page]?.[section]?.[key], value[page]?.[section]?.[key]);
   await Setting.updateOne({ _id: 'content' }, { $set: { value } }, { upsert: true });
   forgetShop();
   record(req, 'Changed texts', 'content');

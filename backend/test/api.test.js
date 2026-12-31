@@ -332,3 +332,134 @@ test('every admin list answers', async () => {
     assert.equal(r.status, 200, `${k}: ${JSON.stringify(r.data)}`);
   }
 });
+
+/* ---------------- 3D files, own materials and pictures ---------------- */
+
+/** A shoe of two triangles: one for the sole, one for the upper. */
+function glb(change = () => {}, bin) {
+  const data = bin || Buffer.from(new Float32Array([0, 0, 0, 3, 0, 0, 0, 0, 1, 0, 0, 0, 3, 1, 0, 0, 1, 1]).buffer);
+  const json = {
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0, 1] }],
+    nodes: [{ mesh: 0, name: 'Sole', extras: { component: 'laces' } }, { mesh: 1, name: 'Upper' }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, material: 0 }] }, { primitives: [{ attributes: { POSITION: 1 } }] }],
+    materials: [{ name: 'secret-material' }], images: [{ uri: 'https://example.com/track.png' }],
+    accessors: [0, 36].map((byteOffset) => ({ bufferView: 0, byteOffset, componentType: 5126, type: 'VEC3', count: 3 })),
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 72 }], buffers: [{ byteLength: 72 }],
+  };
+  change(json);
+  let head = Buffer.from(JSON.stringify(json));
+  head = Buffer.concat([head, Buffer.alloc((4 - (head.length % 4)) % 4, 32)]);
+  const n = (...v) => Buffer.from(new Uint32Array(v).buffer);
+  return Buffer.concat([n(0x46546c67, 2, 28 + head.length + data.length, head.length, 0x4e4f534a), head, n(data.length, 0x004e4942), data]);
+}
+const send = (who, path, bytes) => {
+  const f = new FormData();
+  f.append('file', new Blob([bytes]), 'x.glb');
+  return who('POST', path, f);
+};
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const file3d = (url, more) => ({ url, turn: [0, 90, 0], map: [['Sole', 'outsole'], ['Upper', 'upper_body']], cols: { upper_body: '#112233' }, fam: 'sneaker', ...more });
+
+test('a 3D file is written again with nothing but its shape', async () => {
+  assert.equal((await send(anyone, '/admin/models', glb())).status, 401);
+  const r = await send(boss, '/admin/models', glb());
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.match(r.data.url, /^\/uploads\/models\/[a-f0-9]{24}\.glb$/);
+  assert.equal(r.data.triangles, 2);
+  const saved = fs.readFileSync(`/tmp/dj-test-uploads${r.data.url.slice(8)}`);
+  assert.equal(saved.readUInt32LE(8), saved.length);
+  assert.doesNotMatch(saved.toString('latin1'), /example\.com|secret-material|extras/);
+});
+
+test('damaged and foreign 3D files are refused', async () => {
+  const no = async (bytes, why) => {
+    const r = await send(boss, '/admin/models', bytes);
+    assert.equal(r.status, 400, why);
+    return r.data.error;
+  };
+  await no(PNG, 'a picture');
+  await no(Buffer.from('<script>alert(1)</script>'), 'a page');
+  await no(glb().subarray(0, 200), 'half a file');
+  assert.match(await no(glb((j) => { j.buffers[0].uri = 'http://169.254.169.254/x'; }), 'an address'), /one GLB/);
+  assert.match(await no(glb((j) => { j.extensionsRequired = ['KHR_draco_mesh_compression']; }), 'draco'), /Draco/);
+  await no(glb((j) => { j.accessors[0].count = 1e9; }), 'more points than there are');
+  await no(glb((j) => { j.nodes[0].children = [0]; }), 'a circle');
+  await no(glb((j) => { j.scenes[0].nodes = []; }), 'empty');
+  await no(glb(undefined, Buffer.from(new Float32Array(18).fill(NaN).buffer)), 'no real numbers');
+});
+
+test('a shoe from a 3D file can be added, designed and ordered', async () => {
+  const { url } = (await send(boss, '/admin/models', glb())).data;
+  const body = (model3d, sku = 'OWN-1') => ({ name: `Own shoe ${sku}`, sku, price: 5000, type: 'sneakers', active: true, model3d });
+  for (const wrong of [file3d('/uploads/models/' + 'a'.repeat(24) + '.glb'), file3d('/uploads/models/../../.env'), file3d(url, { map: [['Sole', 'constructor']] }), file3d(url, { map: [['Sole', '']] })])
+    assert.equal((await boss('POST', '/admin/products', body(wrong))).status, 400, JSON.stringify(wrong));
+  const made = await boss('POST', '/admin/products', body(file3d(url)));
+  assert.equal(made.status, 201, JSON.stringify(made.data));
+  const { data } = await anyone('GET', '/catalog/designer/own-shoe-own-1');
+  assert.equal(data.product.engine.file.url, url);
+  assert.ok(data.product.sizes.length > 3);
+  const line = { product: 'own-shoe-own-1', look: 0, size: 9, qty: 1 };
+  const quote = async (design) => (await anyone('POST', '/orders/quote', { items: [{ ...line, design }] })).data;
+  const plain = await quote({ look: 0 });
+  assert.equal(plain.totals.sub, 5000);
+  const o = await place(orderBody([{ ...line, design: { look: 0, parts: { upper_body: { c: '#ff0000', m: 'suede' }, laces: { c: '#ff0000', m: 'cord' } } } }]));
+  const saved = await M.Order.findOne({ number: o.number }).lean();
+  assert.deepEqual(Object.keys(saved.items[0].design.parts).sort(), ['outsole', 'upper_body'], 'only parts of this shoe');
+  assert.equal(saved.items[0].design.parts.upper_body.c, '#ff0000');
+  // The next product is not touched by the parts of this one
+  assert.equal((await anyone('POST', '/orders/quote', { items: [AZOR] })).status, 200);
+  assert.equal((await boss('PUT', `/admin/products/${made.data.id}/model`, file3d(url, { map: [['Upper', 'vamp']] }))).status, 200);
+  assert.deepEqual((await M.Product.findById(made.data.id).lean()).engine.build, []);
+  const builtIn = await M.Product.findOne({ slug: AZOR.product }).lean();
+  assert.equal((await boss('PUT', `/admin/products/${builtIn._id}/model`, file3d(url))).status, 400);
+});
+
+test('own materials and textures reach the designer, the price and the order', async () => {
+  const picture = (await send(boss, '/admin/pictures', PNG)).data.url;
+  assert.equal((await boss('POST', '/admin/materials/own', { name: 'Fish', base: 'leather', charge: 700, scale: 0.6, texture: 'https://example.com/x.png' })).status, 400);
+  const { row } = (await boss('POST', '/admin/materials/own', { name: 'Fish', base: 'leather', charge: 700, scale: 0.6, texture: picture })).data;
+  const sent = (await anyone('GET', `/catalog/designer/${AZOR.product}`)).data.materials[row.key];
+  assert.deepEqual([sent.n, sent.base, sent.tex, sent.up], ['Fish', 'leather', picture, 700]);
+  const quote = async (part) => {
+    const r = await anyone('POST', '/orders/quote', { items: [{ ...AZOR, look: 0, design: { look: 0, parts: part ? { upper_body: part } : {} } }] });
+    return r.data.totals.sub;
+  };
+  const base = (await M.Product.findOne({ slug: AZOR.product }).lean()).looks[0].data.r.A[0];
+  const before = await quote();
+  assert.equal(await quote({ c: base, m: row.key }), before + 700);
+  const texture = (await boss('POST', '/admin/library/texture', { name: 'Waves', url: picture })).data.row;
+  const { charges } = (await boss('GET', '/admin/charges')).data;
+  const waves = { c: base, m: 'leather', pt: { id: 'art', src: picture } };
+  assert.equal(await quote(waves), before + charges.pattern, 'a texture of the shop costs as much as a pattern');
+  const o = await place(orderBody([{ ...AZOR, design: { look: 0, parts: { upper_body: { c: base, m: row.key } } } }]));
+  assert.equal((await boss('PUT', `/admin/materials/${row._id}`, { name: 'Fish 2', base: 'suede', charge: 100, scale: 1, active: true, own: false, texture: '/etc/passwd' })).status, 200);
+  const kept = await M.Material.findById(row._id).lean();
+  assert.deepEqual([kept.own, kept.texture, kept.name], [true, picture, 'Fish 2']);
+  assert.equal((await boss('DELETE', `/admin/materials/own/${row._id}`)).status, 200);
+  assert.equal((await boss('DELETE', `/admin/library/texture/${texture._id}`)).status, 200);
+  assert.equal(await quote({ c: base, m: row.key }), before, 'no longer offered');
+  assert.equal(await quote(waves), before);
+  assert.equal((await M.Order.findOne({ number: o.number }).lean()).items[0].design.parts.upper_body.m, row.key, 'the order keeps it');
+  const leather = await M.Material.findOne({ key: 'leather' }).lean();
+  assert.equal((await boss('DELETE', `/admin/materials/own/${leather._id}`)).status, 404, 'materials of the shop itself stay');
+});
+
+test('pictures of the website can be replaced and put back', async () => {
+  const picture = (await send(boss, '/admin/pictures', PNG)).data.url;
+  const rows = async () => (await boss('GET', '/admin/site-pictures')).data.groups.flatMap((g) => g.rows);
+  const all = await rows();
+  for (const start of ['look:', 'featured:', 'content:home:story']) {
+    const x = all.find((r) => r.slot.startsWith(start));
+    const put = (body) => boss('PUT', `/admin/site-pictures/${encodeURIComponent(x.slot)}`, body);
+    const now = async () => (await rows()).find((r) => r.slot === x.slot);
+    assert.equal((await put({ url: 'javascript:alert(1)' })).status, 400);
+    assert.equal((await put({ url: picture, alt: 'New words' })).status, 200);
+    assert.deepEqual(await now(), { ...x, url: picture, alt: 'New words', changed: true });
+    assert.equal((await put({ first: true })).status, 200);
+    assert.equal((await now()).url, x.url);
+  }
+  assert.equal((await boss('PUT', '/admin/site-pictures/content:site:seller:x', { url: picture })).status, 404);
+  const lib = (await boss('POST', '/admin/library/library', { name: 'Front', url: picture })).data.row;
+  assert.equal((await boss('GET', '/admin/library/library')).data.rows[0]._id, lib._id);
+  assert.equal((await boss('GET', '/admin/library/constructor')).status, 400);
+});

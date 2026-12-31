@@ -9,7 +9,7 @@ const MENU = [
   ['', [['/admin', 'Overview'], ['/admin/orders', 'Orders', 'orders'], ['/admin/production', 'Production', 'orders'], ['/admin/returns', 'Returns', 'return']]],
   ['Catalogue', [['/admin/products', 'Products', 'shoes stock content'], ['/admin/stock', 'Stock', 'stock shoes'], ['/admin/categories', 'Categories', 'shoes'], ['/admin/prices', 'Materials and extras', 'shoes'], ['/admin/coupons', 'Coupons', 'shoes']]],
   ['Customers', [['/admin/customers', 'Customers', 'people'], ['/admin/reviews', 'Reviews', 'people'], ['/admin/messages', 'Messages', 'msg']]],
-  ['Website', [['/admin/texts', 'Texts', 'content'], ['/admin/pages', 'Pages', 'content'], ['/admin/featured', 'Featured designs', 'content'], ['/admin/templates', 'Email texts', 'content']]],
+  ['Website', [['/admin/texts', 'Texts', 'content'], ['/admin/pictures', 'Pictures', 'shoes content'], ['/admin/pages', 'Pages', 'content'], ['/admin/featured', 'Featured designs', 'content'], ['/admin/templates', 'Email texts', 'content']]],
   ['Shop', [['/admin/reports', 'Reports', 'reports'], ['/admin/staff', 'Staff', 'admin'], ['/admin/settings', 'Settings', 'admin'], ['/admin/history', 'History', 'admin']]],
 ];
 

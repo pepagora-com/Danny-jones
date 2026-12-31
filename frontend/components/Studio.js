@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as E from '@/lib/design-engine';
-import { loadViewer } from '@/lib/engine';
+import { loadViewer, showShoe } from '@/lib/engine';
 import { api } from '@/lib/client';
 import { money } from '@/lib/format';
 import { useBag } from './Bag';
@@ -91,7 +91,7 @@ export default function Studio({ data, chart, start }) {
           onError: () => !stale && setState('error'),
         });
         viewer.current = v;
-        await v.load(model, E.toEngine(now.current));
+        await showShoe(v, product, E.toEngine(now.current));
         await document.fonts?.ready;
         await v.settled(3000);
         if (!stale) setState('ready');
@@ -436,7 +436,12 @@ export default function Studio({ data, chart, start }) {
                         <i style={id === 'none' ? { background: p.c } : { backgroundImage: `url(/images/swatches/p-${id}.webp)` }} /><b>{name}</b><span>{id === 'none' ? 'Plain' : fee(data.charges.pattern)}</span>
                       </button>
                     ))}
-                    <button type="button" className="tile" aria-pressed={p.pt?.id === 'art'} onClick={() => pickFile('part')}><i style={{ display: 'grid', placeItems: 'center' }}><Icon name="upload" /></i><b>Own picture</b><span>{fee(data.charges.artwork)}</span></button>
+                    {(data.textures || []).filter((x) => !x.off).map((x) => (
+                      <button key={x.src} type="button" className="tile" aria-pressed={p.pt?.src === x.src} onClick={() => setPartValue((v) => { v.pt = { id: 'art', src: x.src, s: 1, r: 0, a: 1, c: [] }; delete v.gr; })}>
+                        <i style={{ backgroundImage: `url(${x.src})` }} /><b>{x.name}</b><span>{fee(data.charges.pattern)}</span>
+                      </button>
+                    ))}
+                    <button type="button" className="tile" aria-pressed={p.pt?.id === 'art' && !E.textureOf(p.pt)} onClick={() => pickFile('part')}><i style={{ display: 'grid', placeItems: 'center' }}><Icon name="upload" /></i><b>Own picture</b><span>{fee(data.charges.artwork)}</span></button>
                   </div>
                   {p.pt ? (
                     <div className="ranges">
@@ -471,7 +476,7 @@ export default function Studio({ data, chart, start }) {
                     const diff = E.price(test).total - cost.total;
                     return (
                       <button key={m + g + i} type="button" className="tile" aria-pressed={on} onClick={() => setPartValue((v) => { v.m = m; if (g) v.g = g; else delete v.g; if (m === 'metal') { delete v.pt; delete v.gr; } })}>
-                        <i style={{ backgroundImage: `url(/images/swatches/m-${g || m}.webp)` }} /><b>{gn || mat.n}</b><span>{gn ? mat.n : mat.s}{on || !diff ? '' : `, ${diff > 0 ? '+' : '−'}${money(Math.abs(diff))}`}</span>
+                        <i style={{ backgroundImage: mat.tex ? `url(${mat.tex})` : `url(/images/swatches/m-${g || m}.webp)` }} /><b>{gn || mat.n}</b><span>{gn ? mat.n : mat.s}{on || !diff ? '' : `, ${diff > 0 ? '+' : '−'}${money(Math.abs(diff))}`}</span>
                       </button>
                     );
                   })}

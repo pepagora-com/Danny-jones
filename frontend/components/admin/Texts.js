@@ -7,7 +7,7 @@ import { api } from '@/lib/client';
 const PAGES = { home: 'Home page', site: 'Menu and footer', shoe: 'Product pages', order: 'Order pages' };
 const SECTIONS = { hero: 'Opening', pick: 'Shoes to customise', apart: 'What you can change', how: 'How it works', trend: 'Trending designs', sets: 'Collections', best: 'Best sellers', fresh: 'New arrivals', story: 'Our story', feat: 'Featured designs', reviews: 'Reviews', news: 'Email sign up', menu: 'Menu', logo: 'Logo', foot: 'Footer', btn: 'Buttons', heads: 'Headings', done: 'Thank you', help: 'Help' };
 const isPicture = (k, v) => /^(img|i\d)$/.test(k) || /^\/(images|uploads)\//.test(v);
-const LABEL = { title: 'Heading', text: 'Text', text2: 'Second text', cta: 'Button', cta2: 'Second link', top: 'Small line', make: 'Main button', add: 'Second button', line: 'Last line', spec: 'Specifications', qa: 'Questions', more: 'Other products' };
+const LABEL = { imgAlt: 'Words for the picture', i1Alt: 'Words for picture 1', i2Alt: 'Words for picture 2', i3Alt: 'Words for picture 3', i4Alt: 'Words for picture 4', title: 'Heading', text: 'Text', text2: 'Second text', cta: 'Button', cta2: 'Second link', top: 'Small line', make: 'Main button', add: 'Second button', line: 'Last line', spec: 'Specifications', qa: 'Questions', more: 'Other products' };
 export default function Texts() {
   const { run } = useAdmin();
   const { data, error } = useLoad('/content');

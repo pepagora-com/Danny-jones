@@ -20,3 +20,14 @@ export function loadViewer() {
   });
   return waiting;
 }
+
+/** What the viewer needs to show an uploaded 3D file: the file, its turn, and which mesh is which part. */
+export async function readModel(file) {
+  const res = await fetch(file.url);
+  if (!res.ok) throw new Error('The 3D file did not load.');
+  const [rx, ry, rz] = file.turn;
+  return { buffer: await res.arrayBuffer(), map: Object.fromEntries(file.map), rx, ry, rz };
+}
+/** Show a product. Its shape is one of the shop's own or a file uploaded in the admin. */
+export const showShoe = async (viewer, product, design) =>
+  viewer.load(product.model, design, product.engine?.file ? await readModel(product.engine.file) : undefined);
