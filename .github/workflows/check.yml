@@ -15,7 +15,7 @@ jobs:
         ports: ['27017:27017']
     defaults: { run: { working-directory: backend } }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
@@ -34,7 +34,7 @@ jobs:
       SITE_URL: http://localhost:3000
       REVALIDATE_SECRET: dev
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
@@ -49,7 +49,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - run: npm audit --package-lock-only --audit-level=high --prefix backend
       - run: npm audit --package-lock-only --audit-level=high --prefix frontend
