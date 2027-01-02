@@ -1,5 +1,6 @@
 import { notFound } from 'next/navigation';
 import { getDesigner, getOptions, getSite } from '@/lib/api';
+import { shopifyVisit } from '@/lib/shopify';
 import { meta } from '@/lib/seo';
 import BagProvider from '@/components/Bag';
 import Studio from '@/components/Studio';
@@ -25,7 +26,7 @@ export default async function StudioPage({ params, searchParams }) {
   if (!data) notFound();
   return (
     <BagProvider>
-      <Studio data={data} chart={options.sizes} widthFees={site.settings} start={{ look: Number(one(query.look)) || 0, code: one(query.design), named: 'look' in query }} />
+      <Studio shopify={shopifyVisit(query, process.env.SHOPIFY_STORE)} data={data} chart={options.sizes} widthFees={site.settings} start={{ look: Number(one(query.look)) || 0, code: one(query.design), named: 'look' in query }} />
     </BagProvider>
   );
 }

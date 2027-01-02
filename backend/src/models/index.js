@@ -243,6 +243,10 @@ const design = new Schema(
     name: { type: String, maxlength: 60 },
     design: { type: Mixed, required: true },
     image: String,
+    /** A design made for an order in the Shopify shop. These are kept, because the order only holds their code */
+    shopify: {
+      type: { _id: false, product: String, variant: String, size: String, width: String, note: String, pictures: [{ _id: false, view: String, url: String, file: String }] },
+    },
   },
   opts,
 );
