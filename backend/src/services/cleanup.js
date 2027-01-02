@@ -9,7 +9,7 @@ const before = (days) => new Date(Date.now() - days * 864e5);
 
 export async function cleanUp({ designs = 180, pictures = 90, accounts = 7 } = {}) {
   const done = { designs: 0, accounts: 0, pictures: 0 };
-  done.designs = (await Design.deleteMany({ customer: null, createdAt: { $lt: before(designs) } })).deletedCount;
+  done.designs = (await Design.deleteMany({ customer: null, shopify: null, createdAt: { $lt: before(designs) } })).deletedCount;
   done.accounts = (await Customer.deleteMany({ verified: false, updatedAt: { $lt: before(accounts) } })).deletedCount;
 
   const old = [];

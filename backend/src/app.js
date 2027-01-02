@@ -11,6 +11,7 @@ import catalog from './routes/catalog.js';
 import account from './routes/account.js';
 import orders, { uploads } from './routes/orders.js';
 import admin from './routes/admin/index.js';
+import shopify from './routes/shopify.js';
 import { razorpayWebhook } from './routes/webhook.js';
 
 const limit = (max, minutes = 15, message = 'Too many tries. Wait a few minutes and try again.') =>
@@ -49,6 +50,7 @@ export function createApp() {
   app.post('/api/orders', limit(30));
   app.use('/api/orders', customer, orders);
   app.use('/api/uploads', limit(30), limit(150, 1440, 'You have uploaded many pictures today. Please go on tomorrow.'), uploads);
+  app.use('/api/shopify', limit(20), limit(60, 1440, 'You have finished many designs today. Please go on tomorrow.'), shopify);
   app.use('/api/admin/login', limit(20));
   app.use('/api/admin', admin);
 

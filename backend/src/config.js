@@ -31,6 +31,12 @@ export const config = {
     keySecret: env.RAZORPAY_KEY_SECRET || '',
     webhookSecret: env.RAZORPAY_WEBHOOK_SECRET || '',
   },
+  /** The shop on Shopify that opens our designer. Off without a store; pictures stay on this server without id and secret */
+  shopify: {
+    store: (env.SHOPIFY_STORE || '').trim().toLowerCase(),
+    clientId: env.SHOPIFY_CLIENT_ID || '',
+    clientSecret: env.SHOPIFY_CLIENT_SECRET || '',
+  },
   mail: {
     host: env.SMTP_HOST || '',
     port: Number(env.SMTP_PORT || 587),
@@ -39,6 +45,8 @@ export const config = {
     from: env.MAIL_FROM || 'Danny & Jones <no-reply@localhost>',
   },
 };
+
+if (config.shopify.store && !/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(config.shopify.store)) throw new Error('SHOPIFY_STORE must look like your-store.myshopify.com');
 
 if (production) {
   if (config.allowTestPayments) throw new Error('Test payments are on. Set ALLOW_TEST_PAYMENTS=false. For a trial use the test keys of Razorpay, or NODE_ENV=development on your own computer.');

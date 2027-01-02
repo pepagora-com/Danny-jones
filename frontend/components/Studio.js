@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as E from '@/lib/design-engine';
 import { loadViewer, showShoe } from '@/lib/engine';
 import { api } from '@/lib/client';
+import { backToShop } from '@/lib/shopify';
 import { money } from '@/lib/format';
 import { useBag } from './Bag';
 import Dialog from './Dialog';
@@ -27,7 +28,8 @@ function firstDesign(data, start) {
   return E.newDesign(model, start.named && looks[start.look] ? start.look : Math.max(0, plain));
 }
 
-export default function Studio({ data, chart, start }) {
+/** With `shopify` the designer is a step inside a Shopify shop: that shop has the prices, the cart and the payment. */
+export default function Studio({ data, chart, start, shopify }) {
   const { product } = data;
   const model = product.model;
   const belt = product.type === 'belts';
@@ -265,7 +267,7 @@ export default function Studio({ data, chart, start }) {
         E.setAt(x, id, Object.fromEntries(E.slotsOf(model, id).map((at) => [at, v])));
       }
     });
-  const fee = (n) => (n ? `+${money(n)}` : 'Included');
+  const fee = (n) => shopify ? '' : (n ? `+${money(n)}` : 'Included');
 
   /* ---------- Text ---------- */
   const text = d.text.find((t) => t.id === textId) || d.text[0];
@@ -319,20 +321,45 @@ export default function Studio({ data, chart, start }) {
       say(x.message || 'The link could not be copied.');
     }
   };
-  const [size, setSize] = useState(null);
+  const [size, setSize] = useState(() => product.sizes.find((x) => shopify?.size && String(x) === shopify.size) ?? null);
   const [width, setWidth] = useState(product.widths[0]);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState('');
   const [picture, setPicture] = useState('');
-  const widths = product.widths.map((w) => ({ key: w, name: { D: 'Regular', E: 'Wide', EE: 'Extra wide', 35: '35 mm', 40: '40 mm' }[w], fee: product.engine.widths ? 0 : data.charges.width?.[w] || 0 }));
+  const widths = product.widths.map((w) => ({ key: w, name: { D: 'Regular', E: 'Wide', EE: 'Extra wide', 35: '35 mm', 40: '40 mm' }[w], fee: product.engine.widths || shopify ? 0 : data.charges.width?.[w] || 0 }));
   const widthFee = widths.find((w) => w.key === width)?.fee || 0;
   const finish = () => {
     viewer.current?.select(null);
     setPicture(viewer.current?.ready ? viewer.current.snap({ w: 1000, h: 750, view: 'right', type: 'image/webp', q: 0.86, mirror: true, pad: 1.06 }) : '');
     setDialog('done');
   };
+  // The pictures for the order: every side in full size, as the workshop needs them
+  const addToShopify = async () => {
+    const v = viewer.current;
+    if (!v?.ready) return setBusy('The 3D view is still loading. Please wait a moment.');
+    setBusy('…');
+    try {
+      const body = new FormData();
+      const views = ['right', 'left', 'front', 'back', 'top', 'sole', 'quarter'];
+      const shots = [];
+      for (const view of views) {
+        const shot = v.snap({ w: 2400, h: 1800, view, type: 'image/jpeg', q: 0.92, bg: '#ffffff', mirror: false, pad: 1.06, ...(view === 'quarter' || belt ? {} : { shoe: 'L' }) });
+        shots.push(shot);
+        // A moment for the browser between two pictures, so that the page does not freeze
+        await new Promise((ok) => setTimeout(ok, 0));
+      }
+      if (shots.some((x) => x.length < 5000)) throw new Error('The pictures of your design could not be made. Please try again.');
+      body.append('data', JSON.stringify({ product: product.slug, design: d, size, width, note, views, shopifyProduct: shopify.product || undefined, shopifyVariant: shopify.variant }));
+      for (const [i, x] of shots.entries()) body.append('pictures', await (await fetch(x)).blob(), `${views[i]}.jpg`);
+      const { lines } = await api('/shopify/designs', { body });
+      location.assign(backToShop(shopify, lines));
+    } catch (x) {
+      setBusy(x.message);
+    }
+  };
   const addToBag = async () => {
     if (size == null) return setBusy('Choose your size first.');
+    if (shopify) return addToShopify();
     setBusy('…');
     let image = product.looks[d.look]?.image;
     const standard = E.isStandard(d);
@@ -354,8 +381,8 @@ export default function Studio({ data, chart, start }) {
   return (
     <div className="studio">
       <header className="st-top">
-        <Link className="ico" href={`/${product.slug}`}><Icon name="back" /><span className="vh">Back to the product</span></Link>
-        <Link href="/" className="logo" aria-label="Danny & Jones, home">
+        <Link className="ico" href={shopify ? shopify.back : `/${product.slug}`}><Icon name="back" /><span className="vh">Back to the product</span></Link>
+        <Link href={shopify ? shopify.back : '/'} className="logo" aria-label={shopify ? 'Danny & Jones, back to the product' : 'Danny & Jones, home'}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/images/logo-ink.svg" alt="" width="112" height="32" />
         </Link>
@@ -367,10 +394,10 @@ export default function Studio({ data, chart, start }) {
           <button type="button" className="ico" onClick={undo} disabled={!past.current.length}><Icon name="undo" size={18} /><span className="vh">Undo</span></button>
           <button type="button" className="ico" onClick={redo} disabled={!future.current.length}><Icon name="redo" size={18} /><span className="vh">Redo</span></button>
           <button type="button" className="link" onClick={() => change((x) => { const f = E.newDesign(model, x.look); Object.keys(x).forEach((k) => delete x[k]); Object.assign(x, f); })}>Reset</button>
-          <button type="button" className="link" onClick={() => save(true)}>Share</button>
-          <button type="button" className="link" onClick={() => save(false)}>Save</button>
+          {shopify ? null : <button type="button" className="link" onClick={() => save(true)}>Share</button>}
+          {shopify ? null : <button type="button" className="link" onClick={() => save(false)}>Save</button>}
         </div>
-        <div className="st-price num" aria-live="polite"><b>{money(cost.total)}</b><span>Includes GST</span></div>
+        {shopify ? null : <div className="st-price num" aria-live="polite"><b>{money(cost.total)}</b><span>Includes GST</span></div>}
         <button type="button" className="btn" onClick={finish}>Done</button>
       </header>
 
@@ -476,7 +503,7 @@ export default function Studio({ data, chart, start }) {
                     const diff = E.price(test).total - cost.total;
                     return (
                       <button key={m + g + i} type="button" className="tile" aria-pressed={on} onClick={() => setPartValue((v) => { v.m = m; if (g) v.g = g; else delete v.g; if (m === 'metal') { delete v.pt; delete v.gr; } })}>
-                        <i style={{ backgroundImage: mat.tex ? `url(${mat.tex})` : `url(/images/swatches/m-${g || m}.webp)` }} /><b>{gn || mat.n}</b><span>{gn ? mat.n : mat.s}{on || !diff ? '' : `, ${diff > 0 ? '+' : '−'}${money(Math.abs(diff))}`}</span>
+                        <i style={{ backgroundImage: mat.tex ? `url(${mat.tex})` : `url(/images/swatches/m-${g || m}.webp)` }} /><b>{gn || mat.n}</b><span>{gn ? mat.n : mat.s}{on || !diff || shopify ? '' : `, ${diff > 0 ? '+' : '−'}${money(Math.abs(diff))}`}</span>
                       </button>
                     );
                   })}
@@ -515,7 +542,7 @@ export default function Studio({ data, chart, start }) {
           <div className="dock-body">
             <div className="text-row">
               {d.text.map((t) => <button key={t.id} type="button" className="pill" aria-pressed={t.id === text?.id} onClick={() => setTextId(t.id)}>{t.value || KINDS.find((k) => k[0] === t.kind)[1]}</button>)}
-              {d.text.length < 6 ? KINDS.map(([k, n]) => <button key={k} type="button" className="link small-text" onClick={() => (k === 'art' ? pickFile('text') : addText(k))}>+ {n}, {money(['name', 'initials'].includes(k) ? data.charges.text : data.charges.logo)}</button>) : null}
+              {d.text.length < 6 ? KINDS.map(([k, n]) => <button key={k} type="button" className="link small-text" onClick={() => (k === 'art' ? pickFile('text') : addText(k))}>+ {n}{shopify ? '' : `, ${money(['name', 'initials'].includes(k) ? data.charges.text : data.charges.logo)}`}</button>) : null}
             </div>
             {text ? (
               <div className="text-row">
@@ -527,7 +554,7 @@ export default function Studio({ data, chart, start }) {
                 ) : null}
                 <Field label="Place" as="select" value={text.place} onChange={(e) => { setText({ place: e.target.value }); showPlace(e.target.value); }}>{places.map(([k, v]) => <option key={k} value={k}>{v[0]}</option>)}</Field>
                 {belt ? null : <Field label="Shoe" as="select" value={text.shoe || ''} onChange={(e) => setText({ shoe: e.target.value || undefined })}><option value="">Both</option><option value="L">Left</option><option value="R">Right</option></Field>}
-                {text.kind === 'art' ? null : <Field label="Made as" as="select" value={text.fin} onChange={(e) => setText({ fin: e.target.value })}>{FINISH.map((f) => <option key={f} value={f}>{E.MATERIALS[f].n}{E.MATERIALS[f].up ? ` (+${money(E.MATERIALS[f].up)})` : ''}</option>)}</Field>}
+                {text.kind === 'art' ? null : <Field label="Made as" as="select" value={text.fin} onChange={(e) => setText({ fin: e.target.value })}>{FINISH.map((f) => <option key={f} value={f}>{E.MATERIALS[f].n}{E.MATERIALS[f].up && !shopify ? ` (+${money(E.MATERIALS[f].up)})` : ''}</option>)}</Field>}
                 {text.kind === 'art' || text.fin === 'emboss' ? null : <label className="any"><input type="color" value={text.c} onChange={(e) => setText({ c: e.target.value }, 'tc')} />Colour</label>}
                 <div className="ranges"><label>Size <input type="range" min="0.5" max="1.8" step="0.05" value={text.size} onChange={(e) => setText({ size: +e.target.value }, 'ts')} /></label></div>
                 <button type="button" className="ico" onClick={() => { change((x) => { x.text = x.text.filter((t) => t.id !== text.id); }); setTextId(null); }}><Icon name="trash" /><span className="vh">Remove</span></button>
@@ -555,14 +582,14 @@ export default function Studio({ data, chart, start }) {
         {picture ? <img className="done-pic" src={picture} alt="Your design" width="1000" height="750" /> : null}
         <SizePicker product={{ ...product, kind: 'custom', widths }} chart={chart} size={size} onSize={(s) => { setSize(s); setBusy(''); }} width={width} onWidth={setWidth} />
         <Field label="Note for the workshop, if you have one" as="textarea" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
-        <div className="bill num">
+        {shopify ? null : <div className="bill num">
           <div><span>{product.name}</span><span>{money(cost.base)}</span></div>
           {cost.lines.map((l, i) => <div key={i}><span>{l.label}</span><span>{money(l.v)}</span></div>)}
           {widthFee ? <div><span>Width</span><span>{money(widthFee)}</span></div> : null}
           <div className="total"><span>Total, includes GST</span><span>{money(cost.total + widthFee)}</span></div>
-        </div>
+        </div>}
         {busy && busy !== '…' ? <p className="err" role="alert">{busy}</p> : null}
-        <button type="button" className="btn wide" onClick={addToBag} disabled={busy === '…'}>{busy === '…' ? 'One moment' : 'Add to bag'}</button>
+        <button type="button" className="btn wide" onClick={addToBag} disabled={busy === '…'}>{busy === '…' ? (shopify ? 'Saving your design' : 'One moment') : shopify ? 'Add to cart' : 'Add to bag'}</button>
       </Dialog>
     </div>
   );
