@@ -4,6 +4,8 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import Field from '../Field';
 import Picture from '../Picture';
+import Stage3D from '../Stage3D';
+import ModelEditor from './ModelEditor';
 import SeoFields from './SeoFields';
 import { Head, PictureInput, toNumber, useAdmin, useLoad, Wait } from './ui';
 import { api } from '@/lib/client';
@@ -16,7 +18,8 @@ export default function Product({ id }) {
   const cats = useLoad(can('shoes') ? '/categories' : '');
   const [p, setP] = useState(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { if (data) setP(data.product); }, [data]);
+  const [shape, setShape] = useState(null);
+  useEffect(() => { if (!data) return; setP(data.product); const { file, cols, fam } = data.product.engine || {}; setShape(file ? { ...file, cols: cols || {}, fam } : null); }, [data]);
   if (!p) return <Wait error={error} />;
   const set = (more) => setP({ ...p, ...more });
   const f = (key, label, more = {}) => <Field label={label} value={p[key] ?? ''} onChange={(e) => set({ [key]: e.target.value })} {...more} />;
@@ -51,6 +54,12 @@ export default function Product({ id }) {
               {f('description', 'Description', { as: 'textarea' })}
               {custom ? null : <div className="two-col">{f('colour', 'Colour')}{f('material', 'Material')}</div>}
             </section>
+            {shape ? (
+              <section className="panel">
+                <div className="row"><h2>3D model</h2><button type="button" className="btn line" onClick={async () => { setBusy(true); if (await run(() => api(`/admin/products/${id}/model`, { method: 'PUT', body: shape }), 'The 3D model is saved.')) await again(); setBusy(false); }}>Save the 3D model</button></div>
+                <ModelEditor value={shape} onChange={setShape} />
+              </section>
+            ) : custom && data.product.active ? <section className="panel"><h2>3D model</h2><Stage3D slug={data.product.slug} look={0}><Picture src={p.looks[0]?.image} alt={p.name} sizes="600px" /></Stage3D></section> : null}
             {custom ? (
               <section className="panel">
                 <h2>Looks</h2>

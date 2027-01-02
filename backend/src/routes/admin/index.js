@@ -16,6 +16,7 @@ import { razorpayReady } from '../../services/razorpay.js';
 import { config } from '../../config.js';
 import orders, { messageFor } from './orders.js';
 import catalogue from './catalogue.js';
+import media from './media.js';
 import reports from './reports.js';
 
 const r = Router();
@@ -205,5 +206,6 @@ r.get('/health', need('admin'), async (req, res) => {
   });
 });
 
+r.use('/', media);
 r.use('/', catalogue);
 export default r;

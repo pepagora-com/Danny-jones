@@ -12,6 +12,8 @@ export default {
     minimumCacheTTL: 2678400,
     qualities: [75, 85],
   },
+  // Room for the 3D files of the admin where Nginx is not in front; Nginx has its own, tighter limits
+  experimental: { proxyClientMaxBodySize: '42mb' },
   // On the server Nginx sends these paths to the API before Next.js sees them
   async rewrites() {
     return [

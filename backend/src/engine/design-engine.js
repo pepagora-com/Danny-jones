@@ -2495,6 +2495,7 @@ var state = {
   mats: {},
   limits: {},
   maps: {},
+  textures: [],
 };
 var nu = (e) => {
   let t = Object.keys(PARTS);
@@ -3344,10 +3345,11 @@ function price(e) {
     let w = m.filter(p),
       C = p(d);
     if (w.length && !C) {
-      let _ = w.some((O) => O.pt.id === 'art');
+      let art = (O) => O.pt.id === 'art' && !textureOf(O.pt),
+        _ = w.some(art);
       r(
         'Patterns and artwork',
-        l + ': ' + patternLabel((_ ? w.find((O) => O.pt.id === 'art') : w[0]).pt),
+        l + ': ' + patternLabel((_ ? w.find(art) : w[0]).pt),
         _ ? a.artwork : a.pattern,
         h,
       );
@@ -3404,11 +3406,13 @@ var matLabel = (e) => {
     ? o[1] + ' ' + (/leather$/i.test(t.n) && e.m === 'leather' ? 'leather' : t.n.toLowerCase())
     : t.n;
 };
+/** A picture the shop offers as a pattern, not one the customer brought. */
+var textureOf = (e) => (e && e.id === 'art' && state.textures.find((t) => t.src === e.src)) || null;
 var patternLabel = (e) =>
   !e || !e.id || e.id === 'none'
     ? ''
     : e.id === 'art'
-      ? 'your artwork'
+      ? (textureOf(e) || { name: 'your artwork' }).name
       : (PATTERNS.find((t) => t[0] === e.id) || ['', ''])[1].toLowerCase();
 var SIZES = [
   [6, 40, 7, 24.6],
@@ -3487,7 +3491,7 @@ function spec(e, t) {
               ? {
                   type:
                     l.pt.id === 'art'
-                      ? 'Customer artwork'
+                      ? (textureOf(l.pt) || { name: 'Customer artwork' }).name
                       : (PATTERNS.find((y) => y[0] === l.pt.id) || [])[1],
                   file: l.pt.src || null,
                   scale: l.pt.s || 1,
@@ -3832,18 +3836,24 @@ var camOf = (e, t) => {
 /**
  * Load the shop-wide tables that live in MongoDB.
  * materials: { leather: { n, s, up, g, off }, ... }   charges: extra prices per option
+ * The shop's own materials also carry { own, base, tex, sc }: a picture laid over a base material.
+ * textures: [{ name, src, off }], pictures of the shop that customers may use as a pattern
  */
-export function configure({ materials, charges }) {
+export function configure({ materials, charges, textures }) {
   if (materials) {
     for (const key of Object.keys(MATERIALS)) delete MATERIALS[key];
     Object.assign(MATERIALS, materials);
   }
   const mats = {};
-  for (const [id, m] of Object.entries(MATERIALS)) if (m.off) mats[id] = { off: true };
+  for (const [id, m] of Object.entries(MATERIALS)) {
+    if (m.own) mats[id] = { ...m };
+    else if (m.off) mats[id] = { off: true };
+  }
   state = {
     ...state,
     mats,
     models: {},
+    textures: textures || state.textures,
     settings: { ...state.settings, charges: charges || state.settings.charges },
   };
 }
@@ -3874,8 +3884,17 @@ export function useProduct(product) {
   modelList.push(spec);
   modelById[id] = spec;
   looksByModel[id] = product.looks.map((l) => l.data);
+  // A shoe from an uploaded 3D file brings its own list of parts and starting colours
+  const file = spec.file;
+  const map = file ? Object.fromEntries(file.map) : null;
   // A new object identity empties the per-model caches.
-  state = { ...state, models: {}, limits: { [id]: product.limits || {} } };
+  state = {
+    ...state,
+    models: {},
+    limits: { [id]: product.limits || {} },
+    maps: file ? { [id]: map } : {},
+    extra: file ? [{ ...spec, custom: 1, parts: [...new Set(Object.values(map))].filter(Boolean) }] : [],
+  };
   return id;
 }
 export {
@@ -3916,6 +3935,8 @@ export {
   CLIPC,
   MATERIALS,
   colourable,
+  SOLE,
+  textureOf,
   setAt,
   slotsFor as slotsOf,
   hasSides,

@@ -10,7 +10,7 @@ export default function ProductCard({ product: p, plain, look, price, priority, 
   return (
     <article className="card">
       <Link href={href} className="card-link" prefetch={false}>
-        <Picture src={image} alt={`${p.h1 || p.name}${chosen ? `, ${chosen.name}` : ''}`} priority={priority} sizes="(max-width: 700px) 50vw, (max-width: 1100px) 33vw, 310px" />
+        <Picture src={image} alt={(chosen || (plain && p.looks.find((l) => l.plain)) || p.looks.find((l) => l.image === image))?.alt || `${p.h1 || p.name}${chosen ? `, ${chosen.name}` : ''}`} priority={priority} sizes="(max-width: 700px) 50vw, (max-width: 1100px) 33vw, 310px" />
         <span className="card-row">
           <H className="card-name">{chosen ? p.short || p.name : p.nick || p.name}</H>
           <span className="card-price">{p.comparePrice ? <s>{money(p.comparePrice)}</s> : null} {money(price ?? p.price)}</span>

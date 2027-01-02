@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Field from '../Field';
+import { OwnMaterials, OwnTextures } from './OwnMaterials';
 import { Head, useAdmin, useLoad, Wait } from './ui';
 import { api } from '@/lib/client';
 
@@ -31,7 +32,7 @@ export default function Prices() {
         <section className="panel flush">
           <div style={{ padding: '16px 20px' }}><h2>Materials</h2><p className="hint">Extra price in rupees for a main part. Small parts cost a share of it. Leather is included in dress shoes, sneakers and belts.</p></div>
           <div className="table-wrap"><table className="t stock-grid"><thead><tr><th>Name</th><th>Note</th><th>Extra</th><th>Surfaces, extra each</th><th>Offer</th></tr></thead>
-            <tbody>{m.map((x) => (
+            <tbody>{m.filter((x) => !x.own).map((x) => (
               <tr key={x._id}>
                 <td><input aria-label="Name" style={{ width: 180, textAlign: 'left' }} value={x.name} onChange={(e) => put(x, { name: e.target.value })} /></td>
                 <td><input aria-label="Note" style={{ width: 180, textAlign: 'left' }} value={x.note || ''} onChange={(e) => put(x, { note: e.target.value })} /></td>
@@ -40,6 +41,8 @@ export default function Prices() {
                 <td><input type="checkbox" aria-label={`Offer ${x.name}`} style={{ width: 20, minHeight: 20 }} checked={x.active} onChange={(e) => put(x, { active: e.target.checked })} /></td>
               </tr>))}</tbody></table></div>
         </section>
+        <OwnMaterials />
+        <OwnTextures />
         <section className="panel">
           <h2>Extras</h2>
           <div className="three-col">

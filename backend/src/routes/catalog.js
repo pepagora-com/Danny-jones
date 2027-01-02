@@ -15,11 +15,11 @@ const live = { active: true };
 const imagesOf = (p) => {
   if (p.images?.length) return p.images;
   const looks = p.looks.filter((l) => l.active !== false && l.image);
-  return looks.map((l) => ({ url: l.image, alt: `${p.name}, ${l.name}` }));
+  return looks.map((l) => ({ url: l.image, alt: l.alt || `${p.name}, ${l.name}` }));
 };
 /** A product as a card in a list. */
 export const card = (p) => {
-  const looks = (p.looks || []).map((l, index) => ({ index, name: l.name, plain: !!l.plain, image: l.image, active: l.active !== false }));
+  const looks = (p.looks || []).map((l, index) => ({ index, name: l.name, plain: !!l.plain, image: l.image, alt: l.alt || undefined, active: l.active !== false }));
   const plain = looks.find((l) => l.plain && l.active);
   const first = looks.find((l) => l.active && !l.plain) || plain;
   return {
@@ -66,7 +66,7 @@ r.get('/home', async (req, res) => {
     products: products.map(card),
     featured: featured
       .filter((f) => byModel[f.model])
-      .map((f) => ({ key: f.key, name: f.name, image: f.image, tags: f.tags, product: { slug: byModel[f.model].slug, name: byModel[f.model].name }, price: priceDesign(byModel[f.model], featuredDesign(byModel[f.model], f)).total })),
+      .map((f) => ({ key: f.key, name: f.name, image: f.image, alt: f.alt || undefined, tags: f.tags, product: { slug: byModel[f.model].slug, name: byModel[f.model].name }, price: priceDesign(byModel[f.model], featuredDesign(byModel[f.model], f)).total })),
     reviews: reviews.map((x) => ({ name: x.name, rating: x.rating, text: x.text, product: x.product, at: x.createdAt })),
   });
 });
@@ -128,7 +128,7 @@ async function fullProduct(p) {
     images: imagesOf(p),
     views: p.kind === 'custom' ? p.engine.views || [] : [],
     colour: p.colour, material: p.material, gtin: p.gtin,
-    looks: p.looks.map((l, index) => ({ index, name: l.name, plain: !!l.plain, image: l.image, active: l.active !== false })).filter((l) => l.active),
+    looks: p.looks.map((l, index) => ({ index, name: l.name, plain: !!l.plain, image: l.image, alt: l.alt || undefined, active: l.active !== false })).filter((l) => l.active),
     lookPrices: priceOfLooks(p),
     build: p.engine?.build || [],
     welted: !!p.engine?.build?.includes('welt'),
@@ -147,7 +147,7 @@ async function fullProduct(p) {
 r.get('/designer/:slug', async (req, res) => {
   const p = await Product.findOne({ slug: text(req.params.slug), kind: 'custom', ...live }).lean();
   if (!p) throw missing('This shoe');
-  const { settings, materials, palettes } = await shop();
+  const { settings, materials, palettes, textures } = await shop();
   const featured = text(req.query.featured) && (await Featured.findOne({ key: text(req.query.featured), model: p.model, ...live }).lean());
   res.json({
     product: {
@@ -156,6 +156,7 @@ r.get('/designer/:slug', async (req, res) => {
     },
     charges: settings.charges,
     materials,
+    textures,
     palettes: palettes.map((x) => ({ name: x.name, colours: x.colours })),
     ...(featured ? { design: featuredDesign(p, featured) } : {}),
   });

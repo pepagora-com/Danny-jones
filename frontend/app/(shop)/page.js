@@ -19,7 +19,7 @@ const Designs = ({ rows }) => (
     {rows.map((f) => (
       <article className="card" key={f.key}>
         <Link className="card-link" href={`/studio/${f.product.slug}?featured=${f.key}`} prefetch={false} rel="nofollow">
-          <Picture src={f.image} alt={`${f.name}, a custom ${f.product.name}`} sizes="(max-width: 700px) 50vw, 420px" />
+          <Picture src={f.image} alt={f.alt || `${f.name}, a custom ${f.product.name}`} sizes="(max-width: 700px) 50vw, 420px" />
           <span className="card-row"><h3 className="card-name">{f.name}</h3><span className="card-price">{money(f.price)}</span></span>
           <span className="card-note">{f.product.name}</span>
         </Link>
@@ -64,7 +64,7 @@ export default async function Home() {
             </ul>
             <Link className="btn light" href={`/studio/${court.slug}`} rel="nofollow">{t.apart.cta}</Link>
           </div>
-          <Image src={t.apart.img} alt="A Milano Court sneaker taken apart into its layers" width={1200} height={1140} sizes="(max-width: 820px) 100vw, 560px" />
+          <Image src={t.apart.img} alt={t.apart.imgAlt || 'A Milano Court sneaker taken apart into its layers'} width={1200} height={1140} sizes="(max-width: 820px) 100vw, 560px" />
         </div>
       </section>
 
@@ -88,7 +88,7 @@ export default async function Home() {
           <div className="sets">
             {['dress', 'boots', 'sneakers', 'slippers'].map((k, i) => byKey[k] ? (
               <Link className="set" key={k} href={`/${byKey[k].slug}`}>
-                <Picture src={t.sets[`i${i + 1}`]} alt="" />
+                <Picture src={t.sets[`i${i + 1}`]} alt={t.sets[`i${i + 1}Alt`] || ''} />
                 <h3>{t.sets[`t${i + 1}`]}</h3>
                 <p>{t.sets[`p${i + 1}`]}</p>
               </Link>
@@ -117,7 +117,7 @@ export default async function Home() {
             <p>{t.story.text}</p>
             <p>{t.story.text2}</p>
           </div>
-          <Image src={t.story.img} alt="A pair of cognac Oxford shoes with a burnished toe" width={1500} height={1000} sizes="(max-width: 820px) 100vw, 640px" />
+          <Image src={t.story.img} alt={t.story.imgAlt || 'A pair of cognac Oxford shoes with a burnished toe'} width={1500} height={1000} sizes="(max-width: 820px) 100vw, 640px" />
         </div>
       </section>
 

@@ -23,7 +23,7 @@ export default function Products() {
   const customs = data.rows.filter((p) => p.kind === 'custom');
   return (
     <>
-      <Head title="Products">{can('shoes') ? <button type="button" className="btn" onClick={() => setForm({ kind: 'custom', copyOf: customs[0]?._id, name: '', sku: '', price: '', type: customs[0]?.type || '' })}>Add a product</button> : null}</Head>
+      <Head title="Products">{can('shoes') ? <><Link className="btn line" href="/admin/products/new-3d">Add a shoe from a 3D file</Link><button type="button" className="btn" onClick={() => setForm({ kind: 'custom', copyOf: customs[0]?._id, name: '', sku: '', price: '', type: customs[0]?.type || '' })}>Add a product</button></> : null}</Head>
       <div className="filters">
         <input type="search" aria-label="Search products" placeholder="Name or number" value={q} onChange={(e) => setQ(e.target.value)} />
         <select aria-label="Category" value={type} onChange={(e) => setType(e.target.value)}><option value="">All categories</option>{[...new Set(data.rows.map((p) => p.type))].map((t) => <option key={t} value={t}>{names[t] || t}</option>)}</select>

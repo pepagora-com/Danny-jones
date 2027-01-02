@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/client';
-import { loadViewer } from '@/lib/engine';
+import { loadViewer, showShoe } from '@/lib/engine';
 
 /**
  * A picture that turns into the real 3D shoe on request. Nothing heavy loads
@@ -28,7 +28,7 @@ export default function Stage3D({ slug, look, children, className = 'stage', lab
       const model = engine.useProduct(data.product);
       const v = new DJ3D.Viewer(canvas.current, { pick: false, zoom: false, pan: false, touch: 'pan-y', mirror: true });
       live.current = { v, engine, model, look };
-      await v.load(model, engine.toEngine(engine.newDesign(model, look)));
+      await showShoe(v, data.product, engine.toEngine(engine.newDesign(model, look)));
       await v.settled(4000);
       if (live.current.v !== v) return;
       if (live.current.look !== look) draw(live.current.look);
