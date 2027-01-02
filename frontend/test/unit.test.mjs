@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { amount, courierUrl, day, money, plural, time, unit } from '../lib/format.js';
 import { code128, inWords } from '../lib/words.js';
+import { backToShop, shopifyVisit } from '../lib/shopify.js';
 
 test('prices, dates and counts', () => {
   assert.equal(money(1399999), '₹13,99,999');
@@ -50,4 +51,19 @@ test('barcodes have the right length and check digit', () => {
 test('website and API use the same design engine', () => {
   const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
   assert.equal(read('../lib/design-engine.js'), read('../../backend/src/engine/design-engine.js'), 'run npm run sync:engine');
+});
+
+test('a visit from a Shopify shop', () => {
+  const q = { shopify: '1', variant: '12', product: '3', state: 'a'.repeat(20), return: 'https://shop.myshopify.com/products/x?preview_theme_id=1#old' };
+  const visit = shopifyVisit(q, 'shop.myshopify.com');
+  assert.equal(visit.back, 'https://shop.myshopify.com/products/x?preview_theme_id=1');
+  for (const wrong of [
+    { return: 'https://evil.example/' }, { return: 'https://shop.myshopify.com.evil.example/' }, { return: 'https://a@shop.myshopify.com/' },
+    { return: 'javascript:alert(1)' }, { return: 'http://shop.myshopify.com/' }, { variant: '1;2' }, { state: 'short' }, { shopify: undefined },
+  ]) assert.equal(shopifyVisit({ ...q, ...wrong }, 'shop.myshopify.com'), null, JSON.stringify(wrong));
+  assert.equal(shopifyVisit(q, ''), null, 'off without a shop');
+
+  const [page, answer] = backToShop(visit, { Design: 'Mänty 👞' }).split('#dj-design=');
+  assert.equal(page, visit.back);
+  assert.deepEqual(JSON.parse(Buffer.from(answer, 'base64url').toString()), { v: '12', s: q.state, p: { Design: 'Mänty 👞' } });
 });
