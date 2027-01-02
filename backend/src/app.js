@@ -35,6 +35,11 @@ export function createApp() {
   app.use(cookieParser());
   app.use(sameOrigin);
   // Nginx serves this folder itself; Next.js reads it here when it makes smaller pictures
+  // The cart of the Shopify shop, which is another website, shows the pictures of finished designs
+  app.use('/uploads/designs', (req, res, next) => {
+    res.set('Cross-Origin-Resource-Policy', 'cross-origin');
+    next();
+  });
   app.use('/uploads', express.static(config.uploadDir, { index: false, maxAge: '30d', immutable: true }));
 
   // The website reads these from this same machine while it builds pages

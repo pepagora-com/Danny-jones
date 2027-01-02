@@ -88,6 +88,10 @@ test('a finished design is kept, its pictures go to Shopify, and the order can b
   const meta = await sharp(`/tmp/dj-test-uploads/${row.image.replace('/uploads/', '')}`).metadata();
   assert.deepEqual([meta.width, meta.height], [2400, 1800], 'full size');
 
+  const policy = async (at) => (await fetch(base.replace('/api', at))).headers.get('cross-origin-resource-policy');
+  assert.equal(await policy(row.image), 'cross-origin', 'the cart of the shop can show the picture');
+  assert.equal(await policy('/uploads/artwork/x.webp'), 'same-site', 'other uploads stay closed to other websites');
+
   await M.Design.collection.updateOne({ code: data.code }, { $set: { createdAt: new Date(0) } });
   await cleanUp();
   assert.ok(await M.Design.exists({ code: data.code }), 'the daily clean up leaves it alone');
